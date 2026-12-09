@@ -1,0 +1,381 @@
+import React, { useEffect, useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { supabase } from '../lib/supabase';
+import { Tire, TireCondition, TireLog, Vehicle } from '../types';
+import { useAuth } from '../contexts/AuthContext';
+import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
+import { History, ArrowRight, Truck, Calendar, User, Disc, ChevronLeft, Search, Eye } from 'lucide-react';
+import { motion } from 'motion/react';
+import { format } from 'date-fns';
+import ImageLightboxModal from '../components/ImageLightboxModal';
+
+export default function TireHistory() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { isTech, user, profile } = useAuth();
+  const [tire, setTire] = useState<Tire | null>(null);
+  const [logs, setLogs] = useState<TireLog[]>([]);
+  const [vehicles, setVehicles] = useState<Record<string, Vehicle>>({});
+  const [loading, setLoading] = useState(true);
+  const [showScrapPhoto, setShowScrapPhoto] = useState(false);
+
+  useEffect(() => {
+    if (!id) return;
+
+    const fetchData = async () => {
+      // Fetch tire details
+      const { data: tireData, error: tireError } = await supabase
+        .from('tires')
+        .select('*')
+        .eq('id', id)
+        .single();
+      
+      if (tireData) {
+        setTire({
+          ...tireData,
+          serialNumber: tireData.serialNumber || tireData.serial_number,
+          condition: (tireData.condition || 'new') as TireCondition,
+          currentVehicleId: tireData.currentVehicleId || tireData.current_vehicle_id,
+          currentPosition: tireData.currentPosition ?? tireData.current_position,
+          mileageAtInstall: tireData.mileageAtInstall || tireData.mileage_at_install,
+          scrapReason: tireData.scrapReason ?? tireData.scrap_reason ?? null,
+          scrappedAt: tireData.scrappedAt ?? tireData.scrapped_at ?? null,
+          scrapImageUrl: tireData.scrapImageUrl ?? tireData.scrap_image_url ?? null,
+        } as Tire);
+      }
+      setLoading(false);
+
+      // Fetch tire logs
+      const { data: logData } = await supabase
+        .from('logs')
+        .select('*')
+        .eq('tireId', id)
+        .order('timestamp', { ascending: false });
+      
+      if (logData) {
+        const logList = logData.map((l: any) => ({
+          ...l,
+          vehicleId: l.vehicleId || l.vehicle_id,
+          positionIndex: l.positionIndex ?? l.position_index ?? 0,
+          tireId: l.tireId || l.tire_id,
+          tireSerialNumber: l.tireSerialNumber || l.tire_serial_number,
+          techId: l.techId || l.tech_id,
+          techName: l.techName || l.tech_name,
+          driverId: l.driverId || l.driver_id,
+          driverName: l.driverName || l.driver_name
+        })) as TireLog[];
+        setLogs(logList);
+
+        // Fetch unique vehicles mentioned in logs (skip warehouse/null vehicle IDs)
+        const vehicleIds = Array.from(
+          new Set(
+            logList
+              .map(l => l.vehicleId)
+              .filter((v): v is string => Boolean(v) && v !== '00000000-0000-0000-0000-000000000000')
+          )
+        );
+        if (vehicleIds.length > 0) {
+          const { data: vehicleData } = await supabase
+            .from('vehicles')
+            .select('*')
+            .in('id', vehicleIds);
+          
+          if (vehicleData) {
+            const vehicleMap: Record<string, Vehicle> = {};
+            vehicleData.forEach((v: any) => {
+              vehicleMap[v.id] = {
+                ...v,
+                plateNumber: v.plateNumber || v.plate_number,
+                layoutType: v.layoutType || v.layout_type,
+                driverId: v.driverId || v.driver_id,
+                createdAt: v.created_at
+              } as Vehicle;
+            });
+            setVehicles(vehicleMap);
+          }
+        }
+      }
+    };
+
+    fetchData();
+
+    // Listen for changes
+    const channel = supabase
+      .channel(`tire_history_${id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tires', filter: `id=eq.${id}` }, fetchData)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'logs', filter: `tireId=eq.${id}` }, fetchData)
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [id]);
+
+  const handleConditionChange = async (newCondition: TireCondition) => {
+    if (!tire || !isTech) return;
+    try {
+      const { error } = await supabase
+        .from('tires')
+        .update({ condition: newCondition })
+        .eq('id', tire.id);
+
+      if (error) throw error;
+
+      setTire({ ...tire, condition: newCondition });
+
+      if (user) {
+        await supabase.from('logs').insert([
+          {
+            vehicleId: tire.currentVehicleId || null,
+            positionIndex: tire.currentPosition ?? 0,
+            tireId: tire.id,
+            tireSerialNumber: tire.serialNumber,
+            action: 'update',
+            techId: user.id,
+            techName: profile?.name || user.email?.split('@')[0] || 'مدير',
+            timestamp: new Date().toISOString(),
+            notes: `تغيير حالة العجلة إلى: ${getTireConditionMeta(newCondition).label}`,
+          },
+        ]);
+      }
+    } catch (error) {
+      console.error('Error updating tire condition:', error);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px]">
+        <div className="w-12 h-12 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!tire) {
+    return (
+      <div className="text-center p-12 bg-white rounded-3xl border border-slate-200">
+        <div className="w-16 h-16 bg-slate-100 rounded-2xl flex items-center justify-center mx-auto mb-4 text-slate-400">
+          <Search className="w-8 h-8" />
+        </div>
+        <h2 className="text-xl font-bold text-slate-800">لم يتم العثور على الإطار</h2>
+        <button onClick={() => navigate(-1)} className="mt-4 text-indigo-600 font-bold flex items-center justify-center gap-2 mx-auto">
+          <ArrowRight className="w-4 h-4" />
+          <span>العودة للخلف</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8" dir="rtl">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <button onClick={() => navigate(-1)} className="p-2 hover:bg-slate-100 rounded-xl transition-colors">
+            <ArrowRight className="w-6 h-6 text-slate-600 shadow-sm" />
+          </button>
+          <div>
+            <div className="flex items-center gap-2 text-slate-500 text-sm mb-1">
+              <span>المخزن</span>
+              <ChevronLeft className="w-4 h-4" />
+              <span>سجل الإطار</span>
+            </div>
+            <h1 className="text-3xl font-black text-slate-900 leading-none">الإطار: #{tire.serialNumber}</h1>
+          </div>
+        </div>
+
+        <div className={cn(
+          "px-6 py-2 rounded-2xl font-bold text-sm shadow-sm border",
+          tire.status === 'mounted' ? "bg-emerald-50 text-emerald-700 border-emerald-100" :
+          tire.status === 'stock' ? "bg-blue-50 text-blue-700 border-blue-100" :
+          "bg-slate-50 text-slate-600 border-slate-100"
+        )}>
+          {tire.status === 'mounted' ? 'مركب حالياً' : tire.status === 'stock' ? 'في المخزن' : 'سكراب'}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        {/* Basic Stats Card */}
+        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-6">
+          <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2 pb-4 border-b border-slate-50">
+            <Disc className="w-5 h-5 text-indigo-500" />
+            <span>بيانات الإطار الأساسية</span>
+          </h2>
+          
+          <div className="grid grid-cols-2 gap-4">
+            <div className="bg-slate-50 p-4 rounded-2xl">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">الماركة</p>
+              <p className="font-black text-slate-900">{tire.brand}</p>
+            </div>
+            <div className="bg-slate-50 p-4 rounded-2xl">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">المقاس</p>
+              <p className="font-black text-slate-900">{tire.size}</p>
+            </div>
+            <div className="bg-slate-50 p-4 rounded-2xl col-span-2">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">حالة العجلة</p>
+              <div className="flex items-center justify-between gap-3">
+                <span className={cn(
+                  "px-3 py-1 rounded-full text-xs font-bold border",
+                  getTireConditionMeta(tire.condition).badgeClass
+                )}>
+                  {getTireConditionMeta(tire.condition).label}
+                </span>
+                {isTech && (
+                  <select
+                    value={tire.condition || 'new'}
+                    onChange={(e) => handleConditionChange(e.target.value as TireCondition)}
+                    className="px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                  >
+                    {TIRE_CONDITION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            </div>
+            <div className="bg-slate-50 p-4 rounded-2xl col-span-2">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">تاريخ الإضافة</p>
+              <p className="font-black text-slate-900">
+                {(tire.createdAt || tire.created_at) ? format(new Date(tire.createdAt || tire.created_at || ''), 'yyyy/MM/dd') : '-'}
+              </p>
+            </div>
+            {tire.scrapImageUrl && (
+              <div className="bg-rose-50/60 border border-rose-100 p-4 rounded-2xl col-span-2 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-rose-800">صورة العجلة التالفة</p>
+                    {tire.scrapReason && (
+                      <p className="text-xs text-rose-700 mt-0.5">السبب: {tire.scrapReason}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowScrapPhoto(true)}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>عرض الصورة</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Timeline Content */}
+        <div className="lg:col-span-2">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-6 border-b border-slate-50 bg-slate-50/50">
+              <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                <History className="w-5 h-5 text-indigo-600" />
+                <span>التسلسل الزمني لتحركات الإطار</span>
+              </h2>
+            </div>
+
+            <div className="p-8">
+              {logs.length > 0 ? (
+                <div className="relative space-y-8 before:absolute before:right-6 before:top-4 before:bottom-4 before:w-0.5 before:bg-slate-100">
+                  {logs.map((log, idx) => (
+                    <motion.div 
+                      key={log.id} 
+                      initial={{ opacity: 0, x: -20 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ delay: idx * 0.05 }}
+                      className="relative pr-14"
+                    >
+                      {/* Timeline Dot */}
+                      <div className={cn(
+                        "absolute right-3.5 top-0 w-6 h-6 rounded-full border-4 border-white shadow-sm ring-2 ring-slate-100 flex items-center justify-center",
+                        log.action === 'install' || log.action === 'add' ? "bg-emerald-500" : 
+                        log.action === 'remove' || log.action === 'delete' || log.action === 'scrap' ? "bg-red-500" :
+                        log.action === 'rotate' ? "bg-amber-500" : "bg-blue-500"
+                      )} />
+
+                      <div className="bg-white border border-slate-100 rounded-2xl p-6 hover:shadow-md transition-shadow">
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+                          <div className="flex items-center gap-3">
+                            <div className="p-2 bg-slate-50 rounded-lg">
+                              <Calendar className="w-4 h-4 text-indigo-600" />
+                            </div>
+                            <div>
+                              <p className="text-sm font-black text-slate-900">
+                                {log.timestamp ? format(new Date(log.timestamp), 'yyyy/MM/dd - HH:mm') : '-'}
+                              </p>
+                            </div>
+                          </div>
+                          
+                          <div className={cn(
+                            "px-3 py-1 rounded-lg text-xs font-bold w-fit",
+                            log.action === 'install' || log.action === 'add' ? "bg-emerald-100 text-emerald-700" : 
+                            log.action === 'remove' || log.action === 'delete' || log.action === 'scrap' ? "bg-red-100 text-red-700" :
+                            log.action === 'rotate' ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"
+                          )}>
+                            {log.action === 'install' ? 'تركيب' :
+                             log.action === 'remove' ? 'فك' :
+                             log.action === 'scrap' ? 'إتلاف' :
+                             log.action === 'rotate' ? 'تدوير' :
+                             log.action === 'add' ? 'إضافة' :
+                             log.action === 'delete' ? 'حذف' : 'تحديث'}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                          <div className="flex items-start gap-4 p-4 bg-slate-50 rounded-xl">
+                            <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-indigo-600 shrink-0">
+                              <Truck className="w-5 h-5" />
+                            </div>
+                            <div>
+                              {!log.vehicleId || log.vehicleId === '00000000-0000-0000-0000-000000000000' ? (
+                                <>
+                                  <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">الموقع</p>
+                                  <p className="font-bold text-slate-900">المخزن</p>
+                                  <p className="text-xs text-slate-500 font-medium">عملية مخزن</p>
+                                </>
+                              ) : (
+                                <>
+                                  <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">المركبة والموضع</p>
+                                  <p className="font-bold text-slate-900">{vehicles[log.vehicleId]?.plateNumber || 'مركبة غير متوفرة'}</p>
+                                  <p className="text-xs text-slate-500 font-medium">الموضع: {(log.positionIndex ?? 0) + 1}</p>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-start gap-4 p-4 bg-slate-50 rounded-xl">
+                            <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-slate-400 shrink-0">
+                              <User className="w-5 h-5" />
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">القائم بالإجراء</p>
+                              <p className="font-bold text-slate-900">{log.techName}</p>
+                              <p className="text-xs text-slate-500 font-medium italic">{log.notes || 'لا توجد ملاحظات'}</p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-12 text-center text-slate-400">
+                  <History className="mx-auto w-12 h-12 mb-4 opacity-20" />
+                  <p className="font-bold">لا يوجد سجل حركات لهذا الإطار</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+      <ImageLightboxModal
+        imageUrl={showScrapPhoto ? tire.scrapImageUrl || null : null}
+        title={`صورة العجلة التالفة #${tire.serialNumber}`}
+        subtitle={`${tire.brand} · ${tire.size}${tire.scrapReason ? ` — ${tire.scrapReason}` : ''}`}
+        onClose={() => setShowScrapPhoto(false)}
+      />
+    </div>
+  );
+}
+
+function cn(...classes: any[]) {
+  return classes.filter(Boolean).join(' ');
+}

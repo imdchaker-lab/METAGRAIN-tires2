@@ -1,0 +1,6 @@
+{
+  "name": "Remix Remix: Remix: إدارة ورشة إطارات الشاحنات",
+  "description": "تطبيق متكامل لتسجيل وتتبع إطارات الشاحنات والمقطورات، إدارة الصيانة، وسجلات الفنيين والسائقين.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": []
+}

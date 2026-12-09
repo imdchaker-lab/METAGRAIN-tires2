@@ -1,0 +1,1279 @@
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { createServer as createViteServer } from 'vite';
+import { EventEmitter } from 'events';
+import dotenv from 'dotenv';
+import { and, desc, eq, inArray, ne } from 'drizzle-orm';
+import { requireAuth, signAuthToken, AuthRequest } from './src/middleware/auth.ts';
+import { executeDbQuery, TableName } from './src/db/repository.ts';
+import {
+  createNewDatabase,
+  ensureLocalPostgresSchema,
+  getActiveDbName,
+  getDb,
+} from './src/db/index.ts';
+import {
+  logs,
+  receivingVoucherItems,
+  receivingVouchers,
+  stores,
+  tires,
+  users,
+} from './src/db/schema.ts';
+import {
+  getUserByEmail,
+  getUserByLoginIdentifier,
+  hashPassword,
+  verifyPassword,
+} from './src/db/users.ts';
+
+dotenv.config();
+
+const app = express();
+const PORT = 3000;
+const dbEventEmitter = new EventEmitter();
+
+app.use(express.json({ limit: '10mb' }));
+
+// ==========================================
+// REAL-TIME CHANGE NOTIFICATION STREAM (SSE)
+// ==========================================
+app.get('/api/db/stream', (_req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  const handleUpdate = (data: { table: string; event: string }) => {
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  };
+
+  dbEventEmitter.on('db_changes', handleUpdate);
+
+  _req.on('close', () => {
+    dbEventEmitter.off('db_changes', handleUpdate);
+  });
+});
+
+// ==========================================
+// FIRST-RUN SETUP WIZARD ROUTES
+// ==========================================
+app.get('/api/setup/status', async (_req, res) => {
+  try {
+    const db = getDb();
+    const existingUsers = await db.select({ id: users.id }).from(users).limit(1);
+    const existingStores = await db.select().from(stores).limit(1);
+
+    const needsSetup = existingUsers.length === 0 && existingStores.length === 0;
+    const store = existingStores[0] || null;
+
+    return res.json({
+      needsSetup,
+      dbName: store?.dbName || getActiveDbName(),
+      storeName: store?.name || null,
+      storeLocation: store?.location || null,
+    });
+  } catch (error: any) {
+    console.error('Setup status error:', error);
+    return res.status(500).json({ error: 'فشل التحقق من حالة التثبيت' });
+  }
+});
+
+app.post('/api/setup/initialize', async (req, res) => {
+  try {
+    const currentDb = getDb();
+    const existingUsers = await currentDb.select({ id: users.id }).from(users).limit(1);
+    const existingStores = await currentDb.select({ id: stores.id }).from(stores).limit(1);
+
+    if (existingUsers.length > 0 || existingStores.length > 0) {
+      return res.status(409).json({ error: 'النظام مثبت ومهيأ بالفعل' });
+    }
+
+    const {
+      storeName,
+      storeLocation,
+      dbName,
+      username = 'admin',
+      email,
+      password = 'admin',
+      fullName,
+    } = req.body || {};
+
+    if (!storeName || !String(storeName).trim()) {
+      return res.status(400).json({ error: 'يرجى إدخال اسم المخزن الجديد' });
+    }
+
+    const cleanUsername = String(username || 'admin').trim().toLowerCase() || 'admin';
+    const cleanPassword = String(password || 'admin');
+    const cleanEmail = String(email || `${cleanUsername}@workshop.local`).trim().toLowerCase();
+    const cleanFullName = String(fullName || 'مدير النظام').trim();
+    const cleanStoreName = String(storeName).trim();
+    const cleanLocation = storeLocation ? String(storeLocation).trim() : null;
+
+    // Create a brand-new local PostgreSQL database and initialize schema
+    const createdDbName = await createNewDatabase(String(dbName || cleanStoreName));
+    const db = getDb();
+
+    // Insert store record
+    const [createdStore] = await db
+      .insert(stores)
+      .values({
+        name: cleanStoreName,
+        location: cleanLocation,
+        dbName: createdDbName,
+      })
+      .returning();
+
+    // Create default admin user
+    const uid = crypto.randomUUID();
+    const [createdUser] = await db
+      .insert(users)
+      .values({
+        uid,
+        username: cleanUsername,
+        email: cleanEmail,
+        name: cleanFullName,
+        role: 'admin',
+        passwordHash: hashPassword(cleanPassword),
+      })
+      .returning();
+
+    const token = signAuthToken({ id: createdUser.uid, email: createdUser.email });
+
+    return res.json({
+      success: true,
+      store: createdStore,
+      dbName: createdDbName,
+      session: {
+        access_token: token,
+        token_type: 'bearer',
+        user: {
+          id: createdUser.uid,
+          email: createdUser.email,
+          username: createdUser.username,
+          user_metadata: { name: createdUser.name, role: createdUser.role },
+        },
+      },
+      profile: {
+        uid: createdUser.uid,
+        username: createdUser.username,
+        name: createdUser.name,
+        email: createdUser.email,
+        role: createdUser.role,
+        createdAt: createdUser.createdAt instanceof Date ? createdUser.createdAt.toISOString() : createdUser.createdAt,
+      },
+    });
+  } catch (error: any) {
+    console.error('Setup initialization error:', error);
+    return res.status(500).json({ error: error.message || 'فشل إنشاء قاعدة البيانات والمخزن' });
+  }
+});
+
+// ==========================================
+// LOCAL AUTHENTICATION ROUTES
+// ==========================================
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { email, identifier, password } = req.body;
+    const loginId = String(identifier || email || '').trim();
+    if (!loginId || !password) {
+      return res.status(400).json({ error: 'يرجى إدخال اسم المستخدم أو البريد الإلكتروني وكلمة المرور' });
+    }
+
+    const userRow = await getUserByLoginIdentifier(loginId);
+    if (!userRow || !verifyPassword(String(password), userRow.passwordHash)) {
+      return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور غير صحيحة' });
+    }
+
+    const token = signAuthToken({ id: userRow.uid, email: userRow.email });
+    const profile = {
+      uid: userRow.uid,
+      username: userRow.username,
+      name: userRow.name,
+      email: userRow.email,
+      role: userRow.role,
+      createdAt: userRow.createdAt instanceof Date ? userRow.createdAt.toISOString() : userRow.createdAt,
+    };
+
+    return res.json({
+      session: {
+        access_token: token,
+        token_type: 'bearer',
+        user: {
+          id: userRow.uid,
+          email: userRow.email,
+          username: userRow.username,
+          user_metadata: { name: userRow.name, role: userRow.role },
+        },
+      },
+      user: {
+        id: userRow.uid,
+        email: userRow.email,
+        username: userRow.username,
+        user_metadata: { name: userRow.name, role: userRow.role },
+      },
+      profile,
+      error: null,
+    });
+  } catch (error: any) {
+    console.error('Login error:', error);
+    return res.status(500).json({ error: 'حدث خطأ أثناء تسجيل الدخول' });
+  }
+});
+
+app.post('/api/auth/signup', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (req.dbUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'صلاحيات غير كافية لإضافة مستخدمين' });
+    }
+
+    const { email, password, options } = req.body;
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!normalizedEmail || !password) {
+      return res.status(400).json({ error: 'يرجى إدخال البريد الإلكتروني وكلمة المرور' });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ error: 'يجب أن تكون كلمة المرور 6 أحرف على الأقل' });
+    }
+
+    const ALLOWED_ROLES = new Set(['admin', 'tech', 'maintenance_manager']);
+    const requestedRole = String(options?.data?.role || 'tech');
+    if (!ALLOWED_ROLES.has(requestedRole)) {
+      return res.status(400).json({ error: 'الصلاحية المحددة غير صالحة' });
+    }
+
+    const existing = await getUserByEmail(normalizedEmail);
+    if (existing) {
+      return res.status(400).json({ error: 'البريد الإلكتروني مسجل بالفعل' });
+    }
+
+    const uid = crypto.randomUUID();
+    const metaName = options?.data?.name || normalizedEmail.split('@')[0];
+    const metaRole = requestedRole;
+    const passwordHash = hashPassword(String(password));
+    const db = getDb();
+
+    const inserted = await db
+      .insert(users)
+      .values({
+        uid,
+        username: null,
+        email: normalizedEmail,
+        name: String(metaName),
+        role: String(metaRole),
+        passwordHash,
+      })
+      .returning();
+
+    dbEventEmitter.emit('db_changes', { table: 'profiles', event: 'INSERT' });
+
+    const created = inserted[0];
+    return res.json({
+      data: {
+        user: {
+          id: created.uid,
+          email: created.email,
+          user_metadata: { name: created.name, role: created.role },
+        },
+      },
+      error: null,
+    });
+  } catch (error: any) {
+    console.error('Signup error:', error);
+    return res.status(500).json({ error: error.message || 'فشل إنشاء الحساب' });
+  }
+});
+
+app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser) {
+      return res.status(404).json({ error: 'User profile not found' });
+    }
+    return res.json({
+      profile: {
+        uid: req.dbUser.uid,
+        name: req.dbUser.name,
+        email: req.dbUser.email,
+        role: req.dbUser.role,
+        createdAt: req.dbUser.createdAt instanceof Date ? req.dbUser.createdAt.toISOString() : req.dbUser.createdAt,
+      },
+    });
+  } catch (error: any) {
+    console.error('Failed to load user profile:', error);
+    return res.status(500).json({ error: error.message || 'Failed to load profile' });
+  }
+});
+
+app.post('/api/auth/update', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user?.id;
+    const { data: metaData, password } = req.body;
+    if (!uid) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    const updates: Record<string, any> = {};
+    if (metaData?.name) {
+      updates.name = String(metaData.name);
+    }
+    if (password) {
+      updates.passwordHash = hashPassword(String(password));
+    }
+
+    if (Object.keys(updates).length > 0) {
+      const db = getDb();
+      await db.update(users).set(updates).where(eq(users.uid, uid));
+      dbEventEmitter.emit('db_changes', { table: 'profiles', event: 'UPDATE' });
+    }
+
+    return res.json({ error: null });
+  } catch (error: any) {
+    console.error('Failed to update user profile:', error);
+    return res.status(500).json({ error: error.message || 'Failed to update profile' });
+  }
+});
+
+// ==========================================
+// IMAGE UPLOADS (VOUCHER & SCRAP TIRE PHOTOS)
+// ==========================================
+const ALLOWED_TIRE_CONDITIONS = new Set(['new', 'used', 'worn', 'damaged']);
+const RECEIVING_ROLES = new Set(['admin', 'tech', 'maintenance_manager']);
+const UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_UPLOAD_CATEGORIES = new Set(['voucher', 'scrap']);
+const DATA_URL_IMAGE_REGEX = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/;
+const SAFE_UPLOAD_FILENAME_REGEX = /^(voucher|scrap)_[a-f0-9-]{36}\.(jpg|png|webp)$/;
+const SAFE_UPLOAD_URL_REGEX = /^\/api\/uploads\/(voucher|scrap)_[a-f0-9-]{36}\.(jpg|png|webp)$/;
+
+function validateUploadUrl(value: unknown, expectedCategory: 'voucher' | 'scrap'): { valid: boolean; url: string | null } {
+  if (value === null || value === undefined || value === '') {
+    return { valid: true, url: null };
+  }
+  const trimmed = String(value).trim();
+  if (!trimmed) {
+    return { valid: true, url: null };
+  }
+  const match = SAFE_UPLOAD_URL_REGEX.exec(trimmed);
+  if (!match || match[1] !== expectedCategory) {
+    return { valid: false, url: null };
+  }
+  return { valid: true, url: trimmed };
+}
+
+function detectImageExtensionFromMagicBytes(buf: Buffer): 'jpg' | 'png' | 'webp' | null {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'jpg';
+  }
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'png';
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'webp';
+  }
+  return null;
+}
+
+app.post('/api/uploads', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || !RECEIVING_ROLES.has(req.dbUser.role)) {
+      return res.status(403).json({ error: 'صلاحيات غير كافية لرفع الصور' });
+    }
+
+    const { imageDataUrl, category } = req.body || {};
+    const cleanCategory = String(category || '').trim();
+    if (!ALLOWED_UPLOAD_CATEGORIES.has(cleanCategory)) {
+      return res.status(400).json({ error: 'تصنيف الصورة غير صالح' });
+    }
+
+    if (typeof imageDataUrl !== 'string' || !imageDataUrl) {
+      return res.status(400).json({ error: 'لم يتم إرسال بيانات الصورة' });
+    }
+
+    const match = DATA_URL_IMAGE_REGEX.exec(imageDataUrl.trim());
+    if (!match) {
+      return res.status(400).json({ error: 'صيغة الصورة غير مدعومة. يرجى رفع صورة بصيغة JPG أو PNG أو WebP' });
+    }
+
+    const base64Body = match[2].replace(/\s+/g, '');
+    const buffer = Buffer.from(base64Body, 'base64');
+    if (buffer.length === 0) {
+      return res.status(400).json({ error: 'ملف الصورة فارغ أو تالف' });
+    }
+    if (buffer.length > MAX_UPLOAD_BYTES) {
+      return res.status(413).json({ error: 'حجم الصورة يتجاوز الحد الأقصى المسموح به (5 ميجابايت)' });
+    }
+
+    const detectedExt = detectImageExtensionFromMagicBytes(buffer);
+    if (!detectedExt) {
+      return res.status(400).json({ error: 'محتوى الملف لا يطابق صورة صالحة (JPG / PNG / WebP)' });
+    }
+
+    await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
+    const safeFilename = `${cleanCategory}_${crypto.randomUUID()}.${detectedExt}`;
+    const targetPath = path.resolve(UPLOADS_DIR, safeFilename);
+    if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
+      return res.status(400).json({ error: 'مسار حفظ الصورة غير صالح' });
+    }
+
+    await fs.promises.writeFile(targetPath, buffer);
+    return res.status(201).json({
+      url: `/api/uploads/${safeFilename}`,
+      error: null,
+    });
+  } catch (error: any) {
+    console.error('Image upload failed:', error);
+    return res.status(500).json({ error: 'فشل رفع الصورة، يرجى المحاولة مرة أخرى' });
+  }
+});
+
+app.get('/api/uploads/:filename', (req, res) => {
+  const filename = String(req.params.filename || '').trim();
+  const match = SAFE_UPLOAD_FILENAME_REGEX.exec(filename);
+  if (!match) {
+    return res.status(400).json({ error: 'اسم الملف غير صالح' });
+  }
+
+  const filePath = path.resolve(UPLOADS_DIR, filename);
+  if (!filePath.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'الصورة غير موجودة' });
+  }
+
+  const ext = match[2];
+  const contentType =
+    ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'");
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  return res.sendFile(filePath);
+});
+
+// ==========================================
+// RECEIVING VOUCHERS (SHIPMENT RECEIPTS) API
+// ==========================================
+
+app.get('/api/receiving-vouchers', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    const db = getDb();
+    const [voucherRows, itemRows, tireRows] = await Promise.all([
+      db
+        .select()
+        .from(receivingVouchers)
+        .orderBy(desc(receivingVouchers.receivedDate), desc(receivingVouchers.createdAt)),
+      db.select().from(receivingVoucherItems),
+      db
+        .select({
+          id: tires.id,
+          status: tires.status,
+          currentVehicleId: tires.currentVehicleId,
+        })
+        .from(tires),
+    ]);
+
+    const tireStatusMap = new Map(
+      tireRows.map((t) => [t.id, { status: t.status, currentVehicleId: t.currentVehicleId }])
+    );
+
+    const itemsByVoucher = new Map<string, any[]>();
+    for (const item of itemRows) {
+      const liveTire = tireStatusMap.get(item.tireId);
+      const serializedItem = {
+        ...item,
+        currentStatus: liveTire?.status ?? null,
+        currentVehicleId: liveTire?.currentVehicleId ?? null,
+        createdAt: item.createdAt instanceof Date ? item.createdAt.toISOString() : item.createdAt,
+      };
+      const list = itemsByVoucher.get(item.voucherId) || [];
+      list.push(serializedItem);
+      itemsByVoucher.set(item.voucherId, list);
+    }
+
+    const vouchers = voucherRows.map((v) => ({
+      ...v,
+      receivedDate: v.receivedDate instanceof Date ? v.receivedDate.toISOString() : v.receivedDate,
+      createdAt: v.createdAt instanceof Date ? v.createdAt.toISOString() : v.createdAt,
+      items: itemsByVoucher.get(v.id) || [],
+    }));
+
+    return res.json({ data: vouchers, error: null });
+  } catch (error: any) {
+    console.error('Failed to fetch receiving vouchers:', error);
+    return res.status(500).json({ data: null, error: 'فشل تحميل سجل الاستلام' });
+  }
+});
+
+app.post('/api/receiving-vouchers', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || !RECEIVING_ROLES.has(req.dbUser.role)) {
+      return res.status(403).json({ error: 'صلاحيات غير كافية لإنشاء وصل استلام' });
+    }
+
+    const {
+      voucherNumber,
+      supplierName,
+      supplierPhone,
+      invoiceNumber,
+      deliveredBy,
+      receivedDate,
+      receiptImageUrl,
+      notes,
+      items,
+    } = req.body || {};
+
+    const receiptImgCheck = validateUploadUrl(receiptImageUrl, 'voucher');
+    if (!receiptImgCheck.valid) {
+      return res.status(400).json({ error: 'رابط صورة الوصل غير صالح' });
+    }
+
+    const cleanSupplierName = String(supplierName || '').trim().slice(0, 200);
+    if (!cleanSupplierName) {
+      return res.status(400).json({ error: 'يرجى إدخال اسم المورد أو الجهة المجهزة' });
+    }
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'يجب إضافة عجلة واحدة على الأقل في وصل الاستلام' });
+    }
+    if (items.length > 500) {
+      return res.status(400).json({ error: 'الحد الأقصى هو 500 عجلة في وصل الاستلام الواحد' });
+    }
+
+    const parsedDate = receivedDate ? new Date(String(receivedDate)) : new Date();
+    if (Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ error: 'تاريخ الاستلام غير صالح' });
+    }
+
+    const nowStamp = new Date();
+    const fallbackVoucherNo = `RCV-${nowStamp.getFullYear()}${String(nowStamp.getMonth() + 1).padStart(2, '0')}${String(
+      nowStamp.getDate()
+    ).padStart(2, '0')}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const cleanVoucherNumber = (String(voucherNumber || '').trim() || fallbackVoucherNo).slice(0, 80);
+    const cleanSupplierPhone = supplierPhone ? String(supplierPhone).trim().slice(0, 60) : null;
+    const cleanInvoiceNumber = invoiceNumber ? String(invoiceNumber).trim().slice(0, 80) : null;
+    const cleanDeliveredBy = deliveredBy ? String(deliveredBy).trim().slice(0, 120) : null;
+    const cleanNotes = notes ? String(notes).trim().slice(0, 1000) : null;
+
+    const normalizedItems: Array<{
+      serialNumber: string;
+      brand: string;
+      size: string;
+      condition: string;
+    }> = [];
+    const seenSerials = new Set<string>();
+
+    for (let i = 0; i < items.length; i++) {
+      const raw = items[i] || {};
+      const serialNumber = String(raw.serialNumber || '').trim().slice(0, 100);
+      const brand = String(raw.brand || '').trim().slice(0, 100);
+      const size = String(raw.size || '').trim().slice(0, 100);
+      const condition = String(raw.condition || 'new').trim();
+
+      if (!serialNumber) {
+        return res.status(400).json({ error: `الرقم التسلسلي مفقود في السطر رقم ${i + 1}` });
+      }
+      if (!brand) {
+        return res.status(400).json({ error: `الماركة مفقودة للعجلة ${serialNumber}` });
+      }
+      if (!size) {
+        return res.status(400).json({ error: `المقاس مفقود للعجلة ${serialNumber}` });
+      }
+      if (!ALLOWED_TIRE_CONDITIONS.has(condition)) {
+        return res.status(400).json({ error: `حالة العجلة غير صالحة في السطر رقم ${i + 1}` });
+      }
+
+      const lowerSerial = serialNumber.toLowerCase();
+      if (seenSerials.has(lowerSerial)) {
+        return res.status(400).json({
+          error: `الرقم التسلسلي "${serialNumber}" مكرر داخل نفس وصل الاستلام`,
+        });
+      }
+      seenSerials.add(lowerSerial);
+
+      normalizedItems.push({ serialNumber, brand, size, condition });
+    }
+
+    const db = getDb();
+
+    const existingVoucher = await db
+      .select({ id: receivingVouchers.id })
+      .from(receivingVouchers)
+      .where(eq(receivingVouchers.voucherNumber, cleanVoucherNumber))
+      .limit(1);
+
+    if (existingVoucher.length > 0) {
+      return res.status(409).json({
+        error: `رقم الوصل "${cleanVoucherNumber}" مسجل مسبقاً، يرجى اختيار رقم آخر`,
+      });
+    }
+
+    const existingTires = await db
+      .select({ serialNumber: tires.serialNumber })
+      .from(tires);
+    const existingSerialSet = new Set(
+      existingTires.map((t) => String(t.serialNumber || '').trim().toLowerCase())
+    );
+    const conflictingSerials = normalizedItems
+      .filter((item) => existingSerialSet.has(item.serialNumber.toLowerCase()))
+      .map((item) => item.serialNumber);
+
+    if (conflictingSerials.length > 0) {
+      const preview = conflictingSerials.slice(0, 5).join('، ');
+      const suffix = conflictingSerials.length > 5 ? ` (+${conflictingSerials.length - 5} أخرى)` : '';
+      return res.status(409).json({
+        error: `أرقام تسلسلية مسجلة مسبقاً في النظام: ${preview}${suffix}`,
+      });
+    }
+
+    const voucherId = crypto.randomUUID();
+    const receivedById = req.dbUser.uid;
+    const receivedByName = req.dbUser.name || req.dbUser.email;
+
+    const preparedTires = normalizedItems.map((item) => ({
+      id: crypto.randomUUID(),
+      serialNumber: item.serialNumber,
+      brand: item.brand,
+      size: item.size,
+      status: 'stock',
+      condition: item.condition,
+      currentVehicleId: null,
+      currentPosition: null,
+      mileageAtInstall: null,
+      scrapReason: null,
+      scrappedAt: null,
+      receivingVoucherId: voucherId,
+      createdAt: parsedDate,
+    }));
+
+    const preparedVoucherItems = preparedTires.map((tire) => ({
+      id: crypto.randomUUID(),
+      voucherId,
+      tireId: tire.id,
+      serialNumber: tire.serialNumber,
+      brand: tire.brand,
+      size: tire.size,
+      condition: tire.condition,
+      createdAt: parsedDate,
+    }));
+
+    const preparedLogs = preparedTires.map((tire) => ({
+      id: crypto.randomUUID(),
+      vehicleId: null,
+      positionIndex: 0,
+      tireId: tire.id,
+      tireSerialNumber: tire.serialNumber,
+      action: 'add',
+      techId: receivedById,
+      techName: receivedByName,
+      driverId: null,
+      driverName: cleanDeliveredBy,
+      timestamp: parsedDate,
+      notes: `استلام شحنة عجلات — وصل رقم ${cleanVoucherNumber} — المورد: ${cleanSupplierName}`,
+      createdAt: parsedDate,
+    }));
+
+    const createdVoucher = await db.transaction(async (tx) => {
+      const [insertedVoucher] = await tx
+        .insert(receivingVouchers)
+        .values({
+          id: voucherId,
+          voucherNumber: cleanVoucherNumber,
+          supplierName: cleanSupplierName,
+          supplierPhone: cleanSupplierPhone,
+          invoiceNumber: cleanInvoiceNumber,
+          deliveredBy: cleanDeliveredBy,
+          receivedDate: parsedDate,
+          totalTires: preparedTires.length,
+          receivedById,
+          receivedByName,
+          receiptImageUrl: receiptImgCheck.url,
+          notes: cleanNotes,
+          createdAt: nowStamp,
+        })
+        .returning();
+
+      await tx.insert(tires).values(preparedTires);
+      await tx.insert(receivingVoucherItems).values(preparedVoucherItems);
+      await tx.insert(logs).values(preparedLogs);
+
+      return insertedVoucher;
+    });
+
+    dbEventEmitter.emit('db_changes', { table: 'receiving_vouchers', event: 'INSERT' });
+    dbEventEmitter.emit('db_changes', { table: 'receiving_voucher_items', event: 'INSERT' });
+    dbEventEmitter.emit('db_changes', { table: 'tires', event: 'INSERT' });
+    dbEventEmitter.emit('db_changes', { table: 'logs', event: 'INSERT' });
+
+    return res.status(201).json({
+      data: {
+        ...createdVoucher,
+        receivedDate:
+          createdVoucher.receivedDate instanceof Date
+            ? createdVoucher.receivedDate.toISOString()
+            : createdVoucher.receivedDate,
+        createdAt:
+          createdVoucher.createdAt instanceof Date
+            ? createdVoucher.createdAt.toISOString()
+            : createdVoucher.createdAt,
+        items: preparedVoucherItems.map((item) => ({
+          ...item,
+          currentStatus: 'stock',
+          currentVehicleId: null,
+          createdAt: item.createdAt.toISOString(),
+        })),
+      },
+      tiresAddedCount: preparedTires.length,
+      error: null,
+    });
+  } catch (error: any) {
+    console.error('Failed to create receiving voucher:', error);
+    return res.status(500).json({ error: 'حدث خطأ أثناء حفظ وصل الاستلام وإضافة العجلات للمخزن' });
+  }
+});
+
+app.put('/api/receiving-vouchers/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || !RECEIVING_ROLES.has(req.dbUser.role)) {
+      return res.status(403).json({ error: 'صلاحيات غير كافية لتعديل وصل الاستلام' });
+    }
+
+    const voucherId = String(req.params.id || '').trim();
+    if (!voucherId) {
+      return res.status(400).json({ error: 'معرف وصل الاستلام غير صالح' });
+    }
+
+    const db = getDb();
+    const [existingVoucher] = await db
+      .select()
+      .from(receivingVouchers)
+      .where(eq(receivingVouchers.id, voucherId))
+      .limit(1);
+
+    if (!existingVoucher) {
+      return res.status(404).json({ error: 'وصل الاستلام غير موجود' });
+    }
+
+    const {
+      voucherNumber,
+      supplierName,
+      supplierPhone,
+      invoiceNumber,
+      deliveredBy,
+      receivedDate,
+      receiptImageUrl,
+      notes,
+      items,
+    } = req.body || {};
+
+    const receiptImgCheck =
+      receiptImageUrl === undefined
+        ? { valid: true, url: existingVoucher.receiptImageUrl ?? null }
+        : validateUploadUrl(receiptImageUrl, 'voucher');
+    if (!receiptImgCheck.valid) {
+      return res.status(400).json({ error: 'رابط صورة الوصل غير صالح' });
+    }
+
+    const cleanSupplierName = String(supplierName || '').trim().slice(0, 200);
+    if (!cleanSupplierName) {
+      return res.status(400).json({ error: 'يرجى إدخال اسم المورد أو الجهة المجهزة' });
+    }
+
+    const cleanVoucherNumber = String(voucherNumber || '').trim().slice(0, 80);
+    if (!cleanVoucherNumber) {
+      return res.status(400).json({ error: 'يرجى إدخال رقم الوصل' });
+    }
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'يجب أن يحتوي وصل الاستلام على عجلة واحدة على الأقل' });
+    }
+    if (items.length > 500) {
+      return res.status(400).json({ error: 'الحد الأقصى هو 500 عجلة في وصل الاستلام الواحد' });
+    }
+
+    const parsedDate = receivedDate ? new Date(String(receivedDate)) : existingVoucher.receivedDate;
+    if (Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ error: 'تاريخ الاستلام غير صالح' });
+    }
+
+    const cleanSupplierPhone = supplierPhone ? String(supplierPhone).trim().slice(0, 60) : null;
+    const cleanInvoiceNumber = invoiceNumber ? String(invoiceNumber).trim().slice(0, 80) : null;
+    const cleanDeliveredBy = deliveredBy ? String(deliveredBy).trim().slice(0, 120) : null;
+    const cleanNotes = notes ? String(notes).trim().slice(0, 1000) : null;
+
+    // Check voucherNumber uniqueness excluding current voucher
+    const duplicateVoucherNo = await db
+      .select({ id: receivingVouchers.id })
+      .from(receivingVouchers)
+      .where(
+        and(
+          eq(receivingVouchers.voucherNumber, cleanVoucherNumber),
+          ne(receivingVouchers.id, voucherId)
+        )
+      )
+      .limit(1);
+
+    if (duplicateVoucherNo.length > 0) {
+      return res.status(409).json({
+        error: `رقم الوصل "${cleanVoucherNumber}" مستخدم في وصل آخر، يرجى اختيار رقم مختلف`,
+      });
+    }
+
+    const existingItems = await db
+      .select()
+      .from(receivingVoucherItems)
+      .where(eq(receivingVoucherItems.voucherId, voucherId));
+
+    const existingItemById = new Map(existingItems.map((it) => [it.id, it]));
+    const existingTireIds = existingItems.map((it) => it.tireId);
+    const existingLinkedTires =
+      existingTireIds.length > 0
+        ? await db.select().from(tires).where(inArray(tires.id, existingTireIds))
+        : [];
+    const existingLinkedTireMap = new Map(existingLinkedTires.map((t) => [t.id, t]));
+
+    const normalizedItems: Array<{
+      existingItemId: string | null;
+      tireId: string | null;
+      serialNumber: string;
+      brand: string;
+      size: string;
+      condition: string;
+    }> = [];
+    const seenSerials = new Set<string>();
+    const keptExistingIds = new Set<string>();
+
+    for (let i = 0; i < items.length; i++) {
+      const raw = items[i] || {};
+      const serialNumber = String(raw.serialNumber || '').trim().slice(0, 100);
+      const brand = String(raw.brand || '').trim().slice(0, 100);
+      const size = String(raw.size || '').trim().slice(0, 100);
+      const condition = String(raw.condition || 'new').trim();
+      const rawItemId = raw.id ? String(raw.id).trim() : null;
+
+      if (!serialNumber) {
+        return res.status(400).json({ error: `الرقم التسلسلي مفقود في السطر رقم ${i + 1}` });
+      }
+      if (!brand) {
+        return res.status(400).json({ error: `الماركة مفقودة للعجلة ${serialNumber}` });
+      }
+      if (!size) {
+        return res.status(400).json({ error: `المقاس مفقود للعجلة ${serialNumber}` });
+      }
+      if (!ALLOWED_TIRE_CONDITIONS.has(condition)) {
+        return res.status(400).json({ error: `حالة العجلة غير صالحة في السطر رقم ${i + 1}` });
+      }
+
+      const lowerSerial = serialNumber.toLowerCase();
+      if (seenSerials.has(lowerSerial)) {
+        return res.status(400).json({
+          error: `الرقم التسلسلي "${serialNumber}" مكرر داخل نفس وصل الاستلام`,
+        });
+      }
+      seenSerials.add(lowerSerial);
+
+      const matchedExisting = rawItemId ? existingItemById.get(rawItemId) : undefined;
+      if (matchedExisting) {
+        keptExistingIds.add(matchedExisting.id);
+        normalizedItems.push({
+          existingItemId: matchedExisting.id,
+          tireId: matchedExisting.tireId,
+          serialNumber,
+          brand,
+          size,
+          condition,
+        });
+      } else {
+        normalizedItems.push({
+          existingItemId: null,
+          tireId: null,
+          serialNumber,
+          brand,
+          size,
+          condition,
+        });
+      }
+    }
+
+    // Verify removed items are still in stock (cannot delete mounted or scrapped tires from a saved voucher)
+    const removedItems = existingItems.filter((it) => !keptExistingIds.has(it.id));
+    for (const removed of removedItems) {
+      const liveTire = existingLinkedTireMap.get(removed.tireId);
+      if (liveTire && liveTire.status !== 'stock') {
+        const statusAr = liveTire.status === 'mounted' ? 'مركبة حالياً على مركبة' : 'متلفة';
+        return res.status(409).json({
+          error: `لا يمكن حذف العجلة "${removed.serialNumber}" من الوصل لأنها ${statusAr}`,
+        });
+      }
+    }
+
+    // Check serial conflicts against all other tires not kept in this voucher
+    const keptTireIdSet = new Set(
+      normalizedItems.map((it) => it.tireId).filter((tid): tid is string => Boolean(tid))
+    );
+    const removedTireIdSet = new Set(removedItems.map((it) => it.tireId));
+    const allTires = await db
+      .select({ id: tires.id, serialNumber: tires.serialNumber })
+      .from(tires);
+
+    const otherSerialSet = new Set(
+      allTires
+        .filter((t) => !keptTireIdSet.has(t.id) && !removedTireIdSet.has(t.id))
+        .map((t) => String(t.serialNumber || '').trim().toLowerCase())
+    );
+
+    const conflictingSerials = normalizedItems
+      .filter((item) => otherSerialSet.has(item.serialNumber.toLowerCase()))
+      .map((item) => item.serialNumber);
+
+    if (conflictingSerials.length > 0) {
+      const preview = conflictingSerials.slice(0, 5).join('، ');
+      const suffix = conflictingSerials.length > 5 ? ` (+${conflictingSerials.length - 5} أخرى)` : '';
+      return res.status(409).json({
+        error: `أرقام تسلسلية مسجلة مسبقاً في النظام: ${preview}${suffix}`,
+      });
+    }
+
+    const editorId = req.dbUser.uid;
+    const editorName = req.dbUser.name || req.dbUser.email;
+    const nowStamp = new Date();
+
+    const updatedVoucher = await db.transaction(async (tx) => {
+      const [vRow] = await tx
+        .update(receivingVouchers)
+        .set({
+          voucherNumber: cleanVoucherNumber,
+          supplierName: cleanSupplierName,
+          supplierPhone: cleanSupplierPhone,
+          invoiceNumber: cleanInvoiceNumber,
+          deliveredBy: cleanDeliveredBy,
+          receivedDate: parsedDate,
+          totalTires: normalizedItems.length,
+          receiptImageUrl: receiptImgCheck.url,
+          notes: cleanNotes,
+        })
+        .where(eq(receivingVouchers.id, voucherId))
+        .returning();
+
+      // 1. Delete removed items & their unmounted stock tires
+      for (const removed of removedItems) {
+        await tx
+          .delete(receivingVoucherItems)
+          .where(eq(receivingVoucherItems.id, removed.id));
+        await tx.delete(tires).where(eq(tires.id, removed.tireId));
+        await tx.insert(logs).values({
+          id: crypto.randomUUID(),
+          vehicleId: null,
+          positionIndex: 0,
+          tireId: removed.tireId,
+          tireSerialNumber: removed.serialNumber,
+          action: 'delete',
+          techId: editorId,
+          techName: editorName,
+          driverId: null,
+          driverName: cleanDeliveredBy,
+          timestamp: nowStamp,
+          notes: `حذف عجلة من المخزن إثر تعديل وصل الاستلام #${cleanVoucherNumber}`,
+          createdAt: nowStamp,
+        });
+      }
+
+      // 2. Update kept items + their linked tires
+      for (const item of normalizedItems) {
+        if (item.existingItemId && item.tireId) {
+          const prev = existingItemById.get(item.existingItemId)!;
+          const changed =
+            prev.serialNumber !== item.serialNumber ||
+            prev.brand !== item.brand ||
+            prev.size !== item.size ||
+            prev.condition !== item.condition;
+
+          if (changed) {
+            await tx
+              .update(receivingVoucherItems)
+              .set({
+                serialNumber: item.serialNumber,
+                brand: item.brand,
+                size: item.size,
+                condition: item.condition,
+              })
+              .where(eq(receivingVoucherItems.id, item.existingItemId));
+
+            await tx
+              .update(tires)
+              .set({
+                serialNumber: item.serialNumber,
+                brand: item.brand,
+                size: item.size,
+                condition: item.condition,
+              })
+              .where(eq(tires.id, item.tireId));
+
+            await tx.insert(logs).values({
+              id: crypto.randomUUID(),
+              vehicleId: null,
+              positionIndex: 0,
+              tireId: item.tireId,
+              tireSerialNumber: item.serialNumber,
+              action: 'update',
+              techId: editorId,
+              techName: editorName,
+              driverId: null,
+              driverName: cleanDeliveredBy,
+              timestamp: nowStamp,
+              notes: `تعديل بيانات عجلة في وصل الاستلام #${cleanVoucherNumber}`,
+              createdAt: nowStamp,
+            });
+          }
+        } else {
+          // 3. Insert newly added tire + voucher item + add log
+          const newTireId = crypto.randomUUID();
+          await tx.insert(tires).values({
+            id: newTireId,
+            serialNumber: item.serialNumber,
+            brand: item.brand,
+            size: item.size,
+            status: 'stock',
+            condition: item.condition,
+            currentVehicleId: null,
+            currentPosition: null,
+            mileageAtInstall: null,
+            scrapReason: null,
+            scrappedAt: null,
+            receivingVoucherId: voucherId,
+            createdAt: parsedDate,
+          });
+
+          await tx.insert(receivingVoucherItems).values({
+            id: crypto.randomUUID(),
+            voucherId,
+            tireId: newTireId,
+            serialNumber: item.serialNumber,
+            brand: item.brand,
+            size: item.size,
+            condition: item.condition,
+            createdAt: nowStamp,
+          });
+
+          await tx.insert(logs).values({
+            id: crypto.randomUUID(),
+            vehicleId: null,
+            positionIndex: 0,
+            tireId: newTireId,
+            tireSerialNumber: item.serialNumber,
+            action: 'add',
+            techId: editorId,
+            techName: editorName,
+            driverId: null,
+            driverName: cleanDeliveredBy,
+            timestamp: nowStamp,
+            notes: `إضافة عجلة للمخزن عند تعديل وصل الاستلام #${cleanVoucherNumber} — المورد: ${cleanSupplierName}`,
+            createdAt: nowStamp,
+          });
+        }
+      }
+
+      return vRow;
+    });
+
+    // Fetch refreshed items with live tire statuses
+    const [refreshedItems, refreshedTires] = await Promise.all([
+      db
+        .select()
+        .from(receivingVoucherItems)
+        .where(eq(receivingVoucherItems.voucherId, voucherId)),
+      db
+        .select({
+          id: tires.id,
+          status: tires.status,
+          currentVehicleId: tires.currentVehicleId,
+        })
+        .from(tires)
+        .where(eq(tires.receivingVoucherId, voucherId)),
+    ]);
+
+    const liveMap = new Map(
+      refreshedTires.map((t) => [t.id, { status: t.status, currentVehicleId: t.currentVehicleId }])
+    );
+
+    dbEventEmitter.emit('db_changes', { table: 'receiving_vouchers', event: 'UPDATE' });
+    dbEventEmitter.emit('db_changes', { table: 'receiving_voucher_items', event: 'UPDATE' });
+    dbEventEmitter.emit('db_changes', { table: 'tires', event: 'UPDATE' });
+    dbEventEmitter.emit('db_changes', { table: 'logs', event: 'INSERT' });
+
+    return res.json({
+      data: {
+        ...updatedVoucher,
+        receivedDate:
+          updatedVoucher.receivedDate instanceof Date
+            ? updatedVoucher.receivedDate.toISOString()
+            : updatedVoucher.receivedDate,
+        createdAt:
+          updatedVoucher.createdAt instanceof Date
+            ? updatedVoucher.createdAt.toISOString()
+            : updatedVoucher.createdAt,
+        items: refreshedItems.map((it) => {
+          const live = liveMap.get(it.tireId);
+          return {
+            ...it,
+            currentStatus: live?.status ?? 'stock',
+            currentVehicleId: live?.currentVehicleId ?? null,
+            createdAt: it.createdAt instanceof Date ? it.createdAt.toISOString() : it.createdAt,
+          };
+        }),
+      },
+      error: null,
+    });
+  } catch (error: any) {
+    console.error('Failed to update receiving voucher:', error);
+    return res.status(500).json({ error: 'حدث خطأ أثناء تعديل وصل الاستلام وتحديث المخزن' });
+  }
+});
+
+// ==========================================
+// PROTECTED LOCAL POSTGRESQL QUERY ENDPOINT
+// ==========================================
+const ALLOWED_TABLES = new Set<TableName>([
+  'profiles',
+  'drivers',
+  'vehicles',
+  'tires',
+  'logs',
+  'receiving_vouchers',
+  'receiving_voucher_items',
+]);
+
+app.post('/api/db/query', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { table, action, filters, order, limit, single, maybeSingle, payload, upsertOptions } = req.body;
+
+    if (!ALLOWED_TABLES.has(table)) {
+      return res.status(400).json({ data: null, error: { message: `Invalid table: ${table}` } });
+    }
+
+    if (
+      (table === 'receiving_vouchers' || table === 'receiving_voucher_items') &&
+      action !== 'select'
+    ) {
+      return res.status(403).json({
+        data: null,
+        error: { message: 'يجب إنشاء وصولات الاستلام عبر واجهة الاستلام المخصصة' },
+      });
+    }
+
+    const isAdminUser = req.dbUser?.role === 'admin';
+    let sanitizedPayload = payload;
+
+    if (table === 'profiles') {
+      if (action === 'insert' || action === 'upsert' || action === 'delete') {
+        if (!isAdminUser) {
+          return res.status(403).json({ data: null, error: { message: 'صلاحيات غير كافية لإدارة الموظفين' } });
+        }
+      } else if (action === 'update') {
+        if (!isAdminUser) {
+          const targetsOwnProfile =
+            Array.isArray(filters) &&
+            filters.length === 1 &&
+            filters[0]?.field === 'uid' &&
+            filters[0]?.operator === 'eq' &&
+            filters[0]?.value === req.dbUser?.uid;
+          const payloadKeys = payload && typeof payload === 'object' ? Object.keys(payload) : [];
+          const onlyNameUpdate = payloadKeys.length === 1 && payloadKeys[0] === 'name';
+          if (!targetsOwnProfile || !onlyNameUpdate) {
+            return res.status(403).json({ data: null, error: { message: 'صلاحيات غير كافية لتعديل بيانات الموظفين' } });
+          }
+          sanitizedPayload = { name: String(payload.name || '') };
+        } else if (payload?.role !== undefined) {
+          const ALLOWED_ROLES = new Set(['admin', 'tech', 'maintenance_manager']);
+          if (!ALLOWED_ROLES.has(String(payload.role))) {
+            return res.status(400).json({ data: null, error: { message: 'الصلاحية المحددة غير صالحة' } });
+          }
+        }
+      }
+    }
+
+    const result = await executeDbQuery({
+      table,
+      action,
+      filters,
+      order,
+      limit,
+      single,
+      maybeSingle,
+      payload: sanitizedPayload,
+      upsertOptions,
+    });
+
+    if (result.notFound) {
+      return res.status(404).json({ data: null, error: { message: 'Record not found' } });
+    }
+
+    if (action !== 'select') {
+      dbEventEmitter.emit('db_changes', { table, event: action.toUpperCase() });
+    }
+
+    let responseData = result.data;
+    if (table === 'profiles' && action === 'select' && !isAdminUser && responseData) {
+      const redactProfile = (row: any) =>
+        row && typeof row === 'object'
+          ? {
+              uid: row.uid,
+              id: row.id ?? row.uid,
+              name: row.name,
+              role: row.role,
+              createdAt: row.createdAt,
+              created_at: row.created_at,
+            }
+          : row;
+      responseData = Array.isArray(responseData)
+        ? responseData.map(redactProfile)
+        : redactProfile(responseData);
+    }
+
+    return res.json({ data: responseData, error: null });
+  } catch (error: any) {
+    console.error('PostgreSQL API query error:', error);
+    return res.status(500).json({ data: null, error: { message: error.message || 'Database error' } });
+  }
+});
+
+// ==========================================
+// START SERVER
+// ==========================================
+async function startApp() {
+  await ensureLocalPostgresSchema();
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Truck Tire Fleet app listening on port ${PORT}`);
+  });
+}
+
+startApp();
