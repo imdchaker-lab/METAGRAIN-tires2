@@ -3,9 +3,10 @@ import { motion } from 'motion/react';
 import { Settings as SettingsIcon, User, Lock, Save, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import BackupRestoreSection from '../components/BackupRestoreSection';
 
 export default function Settings() {
-  const { profile, user, refreshProfile } = useAuth();
+  const { profile, user, isAdmin, refreshProfile } = useAuth();
   const [name, setName] = useState(profile?.name || '');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -91,8 +92,12 @@ export default function Settings() {
           <SettingsIcon className="w-6 h-6" />
         </div>
         <div>
-          <h1 className="text-2xl font-bold text-slate-800">إعدادات الحساب</h1>
-          <p className="text-slate-500">إدارة معلوماتك الشخصية وكلمة المرور</p>
+          <h1 className="text-2xl font-bold text-slate-800">الإعدادات</h1>
+          <p className="text-slate-500">
+            {isAdmin
+              ? 'إدارة معلوماتك الشخصية وكلمة المرور والنسخ الاحتياطي للنظام'
+              : 'إدارة معلوماتك الشخصية وكلمة المرور'}
+          </p>
         </div>
       </div>
 
@@ -199,6 +204,8 @@ export default function Settings() {
           </form>
         </motion.div>
       </div>
+
+      {isAdmin && <BackupRestoreSection />}
     </div>
   );
 }

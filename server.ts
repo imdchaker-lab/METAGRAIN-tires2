@@ -28,6 +28,15 @@ import {
   hashPassword,
   verifyPassword,
 } from './src/db/users.ts';
+import {
+  createBackupPayload,
+  deleteServerSnapshot,
+  getLiveBackupSummary,
+  listSavedSnapshots,
+  resolveSnapshotPath,
+  restoreFromBackupPayload,
+  saveServerSnapshot,
+} from './src/db/backup.ts';
 
 dotenv.config();
 
@@ -35,6 +44,7 @@ const app = express();
 const PORT = 3000;
 const dbEventEmitter = new EventEmitter();
 
+app.use('/api/admin/backup/restore', express.json({ limit: '50mb' }));
 app.use(express.json({ limit: '10mb' }));
 
 // ==========================================
@@ -332,6 +342,161 @@ app.post('/api/auth/update', requireAuth, async (req: AuthRequest, res) => {
   } catch (error: any) {
     console.error('Failed to update user profile:', error);
     return res.status(500).json({ error: error.message || 'Failed to update profile' });
+  }
+});
+
+// ==========================================
+// ADMIN BACKUP & RESTORE ROUTES
+// ==========================================
+app.get('/api/admin/backup/summary', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (req.dbUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'صلاحيات المدير مطلوبة للوصول إلى النسخ الاحتياطي' });
+    }
+    const summary = await getLiveBackupSummary();
+    return res.json({ data: summary, error: null });
+  } catch (error: any) {
+    console.error('Backup summary error:', error);
+    return res.status(500).json({ error: 'تعذر تحميل ملخص النسخ الاحتياطي' });
+  }
+});
+
+app.get('/api/admin/backup/export', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (req.dbUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'صلاحيات المدير مطلوبة لتنزيل نسخة احتياطية' });
+    }
+    const includeImages = req.query.includeImages !== '0' && req.query.includeImages !== 'false';
+    const exportedBy = req.dbUser.name || req.dbUser.email || 'مدير النظام';
+    const payload = await createBackupPayload(exportedBy, { includeImages });
+
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+      now.getDate()
+    ).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(
+      now.getMinutes()
+    ).padStart(2, '0')}`;
+    const downloadName = `tire-workshop-backup-${stamp}.json`;
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(JSON.stringify(payload, null, 2));
+  } catch (error: any) {
+    console.error('Backup export error:', error);
+    return res.status(500).json({ error: 'فشل إنشاء ملف النسخة الاحتياطية' });
+  }
+});
+
+app.post('/api/admin/backup/snapshot', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (req.dbUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'صلاحيات المدير مطلوبة لإنشاء نسخة محفوظة على الخادم' });
+    }
+    const includeImages = req.body?.includeImages !== false;
+    const exportedBy = req.dbUser.name || req.dbUser.email || 'مدير النظام';
+    const snapshot = await saveServerSnapshot(exportedBy, {
+      prefix: 'manual',
+      includeImages,
+    });
+    const snapshots = await listSavedSnapshots();
+    return res.status(201).json({ data: { snapshot, snapshots }, error: null });
+  } catch (error: any) {
+    console.error('Backup snapshot error:', error);
+    return res.status(500).json({ error: 'فشل حفظ النسخة الاحتياطية على الخادم' });
+  }
+});
+
+app.get('/api/admin/backup/snapshots/:filename', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (req.dbUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'صلاحيات المدير مطلوبة لتنزيل النسخة المحفوظة' });
+    }
+    const filename = String(req.params.filename || '').trim();
+    const filePath = resolveSnapshotPath(filename);
+    if (!filePath) {
+      return res.status(404).json({ error: 'ملف النسخة الاحتياطية غير موجود' });
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(filePath)}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(filePath);
+  } catch (error: any) {
+    console.error('Download snapshot error:', error);
+    return res.status(500).json({ error: 'فشل تنزيل النسخة المحفوظة' });
+  }
+});
+
+app.delete('/api/admin/backup/snapshots/:filename', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (req.dbUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'صلاحيات المدير مطلوبة لحذف النسخة المحفوظة' });
+    }
+    const filename = String(req.params.filename || '').trim();
+    const deleted = await deleteServerSnapshot(filename);
+    if (!deleted) {
+      return res.status(404).json({ error: 'ملف النسخة الاحتياطية غير موجود' });
+    }
+    const snapshots = await listSavedSnapshots();
+    return res.json({ data: { snapshots }, error: null });
+  } catch (error: any) {
+    console.error('Delete snapshot error:', error);
+    return res.status(500).json({ error: 'فشل حذف النسخة المحفوظة' });
+  }
+});
+
+app.post('/api/admin/backup/restore', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (req.dbUser?.role !== 'admin') {
+      return res.status(403).json({ error: 'صلاحيات المدير مطلوبة لاسترداد النسخة الاحتياطية' });
+    }
+
+    const { backup, snapshotFilename } = req.body || {};
+    let payloadToRestore: unknown = backup;
+
+    if (!payloadToRestore && typeof snapshotFilename === 'string' && snapshotFilename.trim()) {
+      const snapshotPath = resolveSnapshotPath(snapshotFilename.trim());
+      if (!snapshotPath) {
+        return res.status(404).json({ error: 'النسخة الاحتياطية المحددة غير موجودة على الخادم' });
+      }
+      const rawText = await fs.promises.readFile(snapshotPath, 'utf8');
+      payloadToRestore = JSON.parse(rawText);
+    }
+
+    if (!payloadToRestore) {
+      return res.status(400).json({ error: 'يرجى تحديد ملف نسخة احتياطية صالح للاسترداد' });
+    }
+
+    const restoredBy = req.dbUser.name || req.dbUser.email || 'مدير النظام';
+    const result = await restoreFromBackupPayload(payloadToRestore, restoredBy);
+
+    // Notify all open clients to refresh live data
+    for (const table of [
+      'drivers',
+      'vehicles',
+      'tires',
+      'receiving_vouchers',
+      'receiving_voucher_items',
+      'logs',
+    ]) {
+      dbEventEmitter.emit('db_changes', { table, event: 'RESTORE' });
+    }
+
+    const summary = await getLiveBackupSummary();
+    return res.json({
+      data: {
+        restoredCounts: result.counts,
+        safetySnapshot: result.safetySnapshot,
+        summary,
+      },
+      error: null,
+    });
+  } catch (error: any) {
+    console.error('Backup restore error:', error);
+    return res.status(400).json({
+      error: error?.message || 'فشل استرداد النسخة الاحتياطية، تم الحفاظ على البيانات الحالية دون تغيير',
+    });
   }
 });
 
