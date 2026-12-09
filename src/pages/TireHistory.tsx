@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { Tire, TireCondition, TireLog, Vehicle } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
@@ -24,7 +24,7 @@ export default function TireHistory() {
 
     const fetchData = async () => {
       // Fetch tire details
-      const { data: tireData, error: tireError } = await supabase
+      const { data: tireData, error: tireError } = await db
         .from('tires')
         .select('*')
         .eq('id', id)
@@ -46,7 +46,7 @@ export default function TireHistory() {
       setLoading(false);
 
       // Fetch tire logs
-      const { data: logData } = await supabase
+      const { data: logData } = await db
         .from('logs')
         .select('*')
         .eq('tireId', id)
@@ -75,7 +75,7 @@ export default function TireHistory() {
           )
         );
         if (vehicleIds.length > 0) {
-          const { data: vehicleData } = await supabase
+          const { data: vehicleData } = await db
             .from('vehicles')
             .select('*')
             .in('id', vehicleIds);
@@ -99,22 +99,13 @@ export default function TireHistory() {
 
     fetchData();
 
-    // Listen for changes
-    const channel = supabase
-      .channel(`tire_history_${id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tires', filter: `id=eq.${id}` }, fetchData)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'logs', filter: `tireId=eq.${id}` }, fetchData)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return db.subscribe(['tires', 'logs'], fetchData);
   }, [id]);
 
   const handleConditionChange = async (newCondition: TireCondition) => {
     if (!tire || !isTech) return;
     try {
-      const { error } = await supabase
+      const { error } = await db
         .from('tires')
         .update({ condition: newCondition })
         .eq('id', tire.id);
@@ -124,7 +115,7 @@ export default function TireHistory() {
       setTire({ ...tire, condition: newCondition });
 
       if (user) {
-        await supabase.from('logs').insert([
+        await db.from('logs').insert([
           {
             vehicleId: tire.currentVehicleId || null,
             positionIndex: tire.currentPosition ?? 0,

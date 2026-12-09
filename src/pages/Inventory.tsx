@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import React from 'react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { Tire, TireCondition, Vehicle } from '../types';
 import { Disc, Search, Plus, Filter, PackageOpen, PackageCheck, X, Truck, ArrowLeft, History, Trash2, ScanBarcode } from 'lucide-react';
 import { cn } from '../lib/utils';
@@ -38,7 +38,7 @@ export default function Inventory() {
   const fetchData = async () => {
     try {
       // Fetch vehicles for installation
-      const { data: vehicleData } = await supabase.from('vehicles').select('*');
+      const { data: vehicleData } = await db.from('vehicles').select('*');
       if (vehicleData) {
         setVehicles(vehicleData.map((v: any) => ({
           ...v,
@@ -50,7 +50,7 @@ export default function Inventory() {
       }
 
       // Only tires currently in stock (scrapped tires appear in ScrapLog)
-      const { data: tireData } = await supabase
+      const { data: tireData } = await db
         .from('tires')
         .select('*')
         .eq('status', 'stock');
@@ -74,15 +74,7 @@ export default function Inventory() {
   useEffect(() => {
     fetchData();
 
-    const channel = supabase
-      .channel('inventory_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tires' }, fetchData)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicles' }, fetchData)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return db.subscribe(['tires', 'vehicles'], fetchData);
   }, []);
 
   const handleInstallClick = (tire: Tire) => {
@@ -107,7 +99,7 @@ export default function Inventory() {
     setIsSubmitting(true);
     console.log('Submitting new tire:', { serialNumber, brand, size });
     try {
-      const { data: newTire, error } = await supabase
+      const { data: newTire, error } = await db
         .from('tires')
         .insert([{
           serialNumber,
@@ -136,7 +128,7 @@ export default function Inventory() {
           notes: `إضافة إطار جديد للمخزن: ${serialNumber}`
         };
         
-        const { error: logError } = await supabase.from('logs').insert([logEntry]);
+        const { error: logError } = await db.from('logs').insert([logEntry]);
         if (logError) console.error('Error logging tire add:', logError);
       }
 
@@ -162,7 +154,7 @@ export default function Inventory() {
       const reasonText = scrapReason.trim() || 'إتلاف من المخزن';
       const nowIso = new Date().toISOString();
 
-      const { error } = await supabase
+      const { error } = await db
         .from('tires')
         .update({
           status: 'scrap',
@@ -178,7 +170,7 @@ export default function Inventory() {
       if (error) throw error;
 
       if (user) {
-        await supabase.from('logs').insert([
+        await db.from('logs').insert([
           {
             positionIndex: 0,
             tireId: selectedTireForScrap.id,
@@ -206,7 +198,7 @@ export default function Inventory() {
   const handleConditionChange = async (tire: Tire, newCondition: TireCondition) => {
     if (!isTech) return;
     try {
-      const { error } = await supabase
+      const { error } = await db
         .from('tires')
         .update({ condition: newCondition })
         .eq('id', tire.id);
@@ -215,7 +207,7 @@ export default function Inventory() {
 
       const label = getTireConditionMeta(newCondition).label;
       if (user) {
-        await supabase.from('logs').insert([
+        await db.from('logs').insert([
           {
             positionIndex: 0,
             tireId: tire.id,

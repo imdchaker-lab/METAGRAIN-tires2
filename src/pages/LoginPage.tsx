@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Truck, ShieldCheck, User, Lock, AlertCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { useAuth } from '../contexts/AuthContext';
 
 export default function LoginPage() {
@@ -28,7 +28,7 @@ export default function LoginPage() {
     setIsLoading(true);
     setError('');
     try {
-      const { error: authError } = await supabase.auth.signInWithPassword({
+      const { error: authError } = await db.auth.signInWithPassword({
         identifier,
         email: identifier,
         password,

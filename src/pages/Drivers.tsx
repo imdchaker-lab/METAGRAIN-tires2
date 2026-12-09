@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { Driver, Vehicle } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   Trash2,
   ExternalLink,
+  Pencil,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
@@ -28,6 +29,7 @@ export default function Drivers() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [editingDriver, setEditingDriver] = useState<Driver | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState<Driver | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -40,12 +42,13 @@ export default function Drivers() {
   const [formError, setFormError] = useState('');
 
   const canAddDriver = isSystemAdmin || isMaintenanceManager || isTech;
+  const canEditDriver = isSystemAdmin;
   const canDeleteDriver = isSystemAdmin || isMaintenanceManager;
 
   const fetchDrivers = async () => {
     const [{ data: driversData, error: driversError }, { data: vehiclesData }] = await Promise.all([
-      supabase.from('drivers').select('*').order('created_at', { ascending: false }),
-      supabase.from('vehicles').select('*'),
+      db.from('drivers').select('*').order('created_at', { ascending: false }),
+      db.from('vehicles').select('*'),
     ]);
 
     if (driversError) {
@@ -78,15 +81,7 @@ export default function Drivers() {
   useEffect(() => {
     fetchDrivers();
 
-    const channel = supabase
-      .channel('driver_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, fetchDrivers)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicles' }, fetchDrivers)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return db.subscribe(['drivers', 'vehicles'], fetchDrivers);
   }, []);
 
   const filteredDrivers = drivers.filter((d) => {
@@ -100,9 +95,38 @@ export default function Drivers() {
     );
   });
 
-  const handleAddDriver = async (e: React.FormEvent) => {
+  const openAddDriverModal = () => {
+    setEditingDriver(null);
+    setNewName('');
+    setNewPhone('');
+    setNewLicenseNumber('');
+    setNewNotes('');
+    setFormError('');
+    setIsAddModalOpen(true);
+  };
+
+  const openEditDriverModal = (driver: Driver) => {
+    if (!canEditDriver) return;
+    setEditingDriver(driver);
+    setNewName(driver.name || '');
+    setNewPhone(driver.phone || '');
+    setNewLicenseNumber(driver.licenseNumber || '');
+    setNewNotes(driver.notes || '');
+    setFormError('');
+    setIsAddModalOpen(true);
+  };
+
+  const closeDriverModal = () => {
+    if (isSubmitting) return;
+    setIsAddModalOpen(false);
+    setEditingDriver(null);
+    setFormError('');
+  };
+
+  const handleSaveDriver = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canAddDriver || isSubmitting) return;
+    if (isSubmitting) return;
+    if (editingDriver ? !canEditDriver : !canAddDriver) return;
 
     const trimmedName = newName.trim();
     if (!trimmedName) {
@@ -114,50 +138,88 @@ export default function Drivers() {
     setFormError('');
 
     try {
-      const { data: insertedDrivers, error: insertError } = await supabase
-        .from('drivers')
-        .insert([
-          {
+      if (editingDriver) {
+        const { error: updateError } = await db
+          .from('drivers')
+          .update({
             name: trimmedName,
             phone: newPhone.trim() || null,
             licenseNumber: newLicenseNumber.trim() || null,
             notes: newNotes.trim() || null,
-            created_at: new Date().toISOString(),
-          },
-        ])
-        .select();
+          })
+          .eq('id', editingDriver.id);
 
-      if (insertError) throw insertError;
-      if (!insertedDrivers || insertedDrivers.length === 0) {
-        throw new Error('فشل حفظ بيانات السائق');
-      }
+        if (updateError) throw updateError;
 
-      if (user) {
-        const logEntry: any = {
-          positionIndex: 0,
-          tireSerialNumber: 'N/A',
-          action: 'add',
-          techId: user.id,
-          techName: profile?.name || user.email?.split('@')[0] || 'مدير',
-          driverId: insertedDrivers[0].id,
-          driverName: trimmedName,
-          timestamp: new Date().toISOString(),
-          notes: `إضافة سائق جديد: ${trimmedName}`,
-        };
+        if (user) {
+          const logEntry: any = {
+            positionIndex: 0,
+            tireSerialNumber: 'N/A',
+            action: 'update',
+            techId: user.id,
+            techName: profile?.name || user.email?.split('@')[0] || 'مدير',
+            driverId: editingDriver.id,
+            driverName: trimmedName,
+            timestamp: new Date().toISOString(),
+            notes:
+              editingDriver.name !== trimmedName
+                ? `تعديل بيانات السائق: ${editingDriver.name} ← ${trimmedName}`
+                : `تعديل بيانات السائق: ${trimmedName}`,
+          };
 
-        const { error: logError } = await supabase.from('logs').insert([logEntry]);
-        if (logError) console.error('Error logging driver add:', logError);
+          const { error: logError } = await db.from('logs').insert([logEntry]);
+          if (logError) console.error('Error logging driver update:', logError);
+        }
+      } else {
+        const { data: insertedDrivers, error: insertError } = await db
+          .from('drivers')
+          .insert([
+            {
+              name: trimmedName,
+              phone: newPhone.trim() || null,
+              licenseNumber: newLicenseNumber.trim() || null,
+              notes: newNotes.trim() || null,
+              created_at: new Date().toISOString(),
+            },
+          ])
+          .select();
+
+        if (insertError) throw insertError;
+        if (!insertedDrivers || insertedDrivers.length === 0) {
+          throw new Error('فشل حفظ بيانات السائق');
+        }
+
+        if (user) {
+          const logEntry: any = {
+            positionIndex: 0,
+            tireSerialNumber: 'N/A',
+            action: 'add',
+            techId: user.id,
+            techName: profile?.name || user.email?.split('@')[0] || 'مدير',
+            driverId: insertedDrivers[0].id,
+            driverName: trimmedName,
+            timestamp: new Date().toISOString(),
+            notes: `إضافة سائق جديد: ${trimmedName}`,
+          };
+
+          const { error: logError } = await db.from('logs').insert([logEntry]);
+          if (logError) console.error('Error logging driver add:', logError);
+        }
       }
 
       await fetchDrivers();
+      setEditingDriver(null);
       setNewName('');
       setNewPhone('');
       setNewLicenseNumber('');
       setNewNotes('');
       setIsAddModalOpen(false);
     } catch (error: any) {
-      console.error('Error adding driver:', error);
-      setFormError(error.message || 'حدث خطأ أثناء إضافة السائق');
+      console.error('Error saving driver:', error);
+      setFormError(
+        error.message ||
+          (editingDriver ? 'حدث خطأ أثناء تعديل بيانات السائق' : 'حدث خطأ أثناء إضافة السائق')
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -168,12 +230,12 @@ export default function Drivers() {
     setIsDeleting(true);
     try {
       // Clear driver assignment from any vehicles assigned to this driver
-      await supabase
+      await db
         .from('vehicles')
         .update({ driverId: null })
         .eq('driverId', deleteConfirmation.id);
 
-      const { error } = await supabase
+      const { error } = await db
         .from('drivers')
         .delete()
         .eq('id', deleteConfirmation.id);
@@ -181,7 +243,7 @@ export default function Drivers() {
       if (error) throw error;
 
       if (user) {
-        await supabase.from('logs').insert([
+        await db.from('logs').insert([
           {
             positionIndex: 0,
             tireSerialNumber: 'N/A',
@@ -213,7 +275,7 @@ export default function Drivers() {
         </div>
         {canAddDriver && (
           <button
-            onClick={() => setIsAddModalOpen(true)}
+            onClick={openAddDriverModal}
             className="flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-2xl font-bold transition-all shadow-lg shadow-indigo-600/20"
           >
             <UserPlus className="w-5 h-5" />
@@ -269,15 +331,28 @@ export default function Drivers() {
                         <span>سائق</span>
                       </div>
                     </div>
-                    {canDeleteDriver && (
-                      <button
-                        onClick={() => setDeleteConfirmation(driver)}
-                        title="حذف السائق"
-                        className="p-2 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {canEditDriver && (
+                        <button
+                          type="button"
+                          onClick={() => openEditDriverModal(driver)}
+                          title="تعديل معلومات السائق"
+                          className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-colors"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                      )}
+                      {canDeleteDriver && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteConfirmation(driver)}
+                          title="حذف السائق"
+                          className="p-2 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="space-y-3">
@@ -389,7 +464,7 @@ export default function Drivers() {
         )}
       </AnimatePresence>
 
-      {/* Add Driver Modal */}
+      {/* Add / Edit Driver Modal */}
       <AnimatePresence>
         {isAddModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -397,7 +472,7 @@ export default function Drivers() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setIsAddModalOpen(false)}
+              onClick={closeDriverModal}
               className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
             />
             <motion.div
@@ -410,22 +485,29 @@ export default function Drivers() {
               <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white">
-                    <UserPlus className="w-5 h-5" />
+                    {editingDriver ? <Pencil className="w-5 h-5" /> : <UserPlus className="w-5 h-5" />}
                   </div>
                   <div>
-                    <h2 className="text-xl font-bold text-slate-800">إضافة سائق جديد</h2>
-                    <p className="text-xs text-slate-500">يُضاف السائق للسجل التشغيلي فقط بدون حساب دخول</p>
+                    <h2 className="text-xl font-bold text-slate-800">
+                      {editingDriver ? 'تعديل معلومات السائق' : 'إضافة سائق جديد'}
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      {editingDriver
+                        ? 'تحديث الاسم، رقم الهاتف، رقم الرخصة أو الملاحظات'
+                        : 'يُضاف السائق للسجل التشغيلي فقط بدون حساب دخول'}
+                    </p>
                   </div>
                 </div>
                 <button
-                  onClick={() => setIsAddModalOpen(false)}
+                  type="button"
+                  onClick={closeDriverModal}
                   className="p-2 hover:bg-slate-200 rounded-full transition-colors text-slate-400"
                 >
                   <X className="w-6 h-6" />
                 </button>
               </div>
 
-              <form onSubmit={handleAddDriver} className="p-8 space-y-5">
+              <form onSubmit={handleSaveDriver} className="p-8 space-y-5">
                 {formError && (
                   <div className="p-4 bg-red-50 text-red-600 rounded-2xl text-sm flex items-center gap-2 border border-red-100">
                     <ShieldAlert className="w-5 h-5 shrink-0" />
@@ -501,7 +583,7 @@ export default function Drivers() {
                     {isSubmitting ? (
                       <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                     ) : (
-                      <span>حفظ بيانات السائق</span>
+                      <span>{editingDriver ? 'حفظ التعديلات' : 'حفظ بيانات السائق'}</span>
                     )}
                   </button>
                 </div>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import React from 'react';
 import { Navigate } from 'react-router-dom';
-import { supabase, supabaseAdmin } from '../lib/supabase';
+import { db, authAdmin } from '../lib/dbClient';
 import { UserProfile } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { Search, User, Shield, Wrench, ShieldAlert, Plus, X, Mail, Lock, UserPlus, Trash2, Briefcase } from 'lucide-react';
@@ -24,7 +24,7 @@ export default function Users() {
   const [formError, setFormError] = useState('');
 
   const fetchUsers = async () => {
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('profiles')
       .select('*')
       .order('created_at', { ascending: false });
@@ -43,20 +43,13 @@ export default function Users() {
     if (!isSystemAdmin) return;
     fetchUsers();
 
-    const channel = supabase
-      .channel('profile_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, fetchUsers)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return db.subscribe(['profiles'], fetchUsers);
   }, [isSystemAdmin]);
 
   const handleUpdateRole = async (uid: string, role: UserProfile['role']) => {
     if (!isSystemAdmin) return;
     try {
-      const { error } = await supabase
+      const { error } = await db
         .from('profiles')
         .update({ role })
         .eq('uid', uid);
@@ -75,10 +68,7 @@ export default function Users() {
   const confirmDelete = async () => {
     if (!deleteConfirmation || !isSystemAdmin) return;
     try {
-      // In Supabase, deleting from profiles (the table) is one thing,
-      // but deleting the actual Auth user requires admin privileges/service role.
-      // For now, we just remove the profile.
-      const { error } = await supabase
+      const { error } = await db
         .from('profiles')
         .delete()
         .eq('uid', deleteConfirmation);
@@ -98,7 +88,7 @@ export default function Users() {
     setFormError('');
     
     try {
-      const { data, error: signUpError } = await supabaseAdmin.auth.signUp({
+      const { data, error: signUpError } = await authAdmin.createUser({
         email: newEmail.trim().toLowerCase(),
         password: newPassword,
         options: {
@@ -124,7 +114,7 @@ export default function Users() {
           notes: `إضافة مستخدم جديد: ${newName} (${newRole})`
         };
         
-        const { error: logError } = await supabase.from('logs').insert([logEntry]);
+        const { error: logError } = await db.from('logs').insert([logEntry]);
         if (logError) console.error('Error logging user add:', logError);
       }
 

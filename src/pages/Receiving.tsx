@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { useAuth } from '../contexts/AuthContext';
 import { ReceivingVoucher, ReceivingVoucherItem, TireCondition } from '../types';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
@@ -203,7 +203,7 @@ export default function Receiving() {
             Authorization: token ? `Bearer ${token}` : '',
           },
         }),
-        supabase.from('tires').select('brand, size'),
+        db.from('tires').select('brand, size'),
       ]);
 
       const voucherBody = await voucherRes.json().catch(() => ({}));
@@ -240,15 +240,7 @@ export default function Receiving() {
   useEffect(() => {
     fetchData();
 
-    const channel = supabase
-      .channel('receiving_log_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'receiving_vouchers' }, fetchData)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tires' }, fetchData)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return db.subscribe(['receiving_vouchers', 'tires'], fetchData);
   }, [fetchData]);
 
   const supplierOptions = useMemo(() => {

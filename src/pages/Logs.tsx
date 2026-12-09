@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { TireLog } from '../types';
 import { History, User, Clock, Disc, Truck, ExternalLink, Search } from 'lucide-react';
 import { format } from 'date-fns';
@@ -11,7 +11,7 @@ export default function Logs() {
   const [search, setSearch] = useState('');
 
   const fetchLogs = async () => {
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('logs')
       .select('*')
       .order('timestamp', { ascending: false })
@@ -38,14 +38,7 @@ export default function Logs() {
   useEffect(() => {
     fetchLogs();
 
-    const channel = supabase
-      .channel('log_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'logs' }, fetchLogs)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return db.subscribe(['logs'], fetchLogs);
   }, []);
 
   const filteredLogs = logs.filter(log => 

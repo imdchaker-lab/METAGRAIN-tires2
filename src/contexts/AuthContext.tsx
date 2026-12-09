@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { UserProfile } from '../types';
 
 export interface AuthUser {
@@ -116,7 +116,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (!isMounted) return;
 
-      const authSub = supabase.auth.onAuthStateChange((_event: string, session: any) => {
+      const authSub = db.auth.onAuthStateChange((_event: string, session: any) => {
         if (!isMounted) return;
         if (session?.user) {
           setUser(session.user);
@@ -156,7 +156,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOutUser = async () => {
-    await supabase.auth.signOut();
+    await db.auth.signOut();
   };
 
   const refreshProfile = async () => {

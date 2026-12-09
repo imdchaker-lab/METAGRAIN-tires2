@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { format, startOfDay, startOfMonth, subDays, endOfDay, isValid } from 'date-fns';
 import { ar } from 'date-fns/locale';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { useAuth } from '../contexts/AuthContext';
 import { Driver, Tire, TireCondition, TireLog, Vehicle } from '../types';
 import { VEHICLE_LAYOUTS, VEHICLE_TYPE_OPTIONS } from '../constants/vehicleLayouts';
@@ -228,10 +228,10 @@ export default function Reports() {
 
     try {
       const [vehiclesRes, tiresRes, logsRes, driversRes] = await Promise.all([
-        supabase.from('vehicles').select('*').order('created_at', { ascending: false }),
-        supabase.from('tires').select('*').order('created_at', { ascending: false }),
-        supabase.from('logs').select('*').order('timestamp', { ascending: false }),
-        supabase.from('drivers').select('*').order('created_at', { ascending: false }),
+        db.from('vehicles').select('*').order('created_at', { ascending: false }),
+        db.from('tires').select('*').order('created_at', { ascending: false }),
+        db.from('logs').select('*').order('timestamp', { ascending: false }),
+        db.from('drivers').select('*').order('created_at', { ascending: false }),
       ]);
 
       if (vehiclesRes.error || tiresRes.error || logsRes.error || driversRes.error) {
@@ -305,25 +305,7 @@ export default function Reports() {
   useEffect(() => {
     fetchAllData();
 
-    const channel = supabase
-      .channel('reports_realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicles' }, () =>
-        fetchAllData(true)
-      )
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tires' }, () =>
-        fetchAllData(true)
-      )
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'logs' }, () =>
-        fetchAllData(true)
-      )
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, () =>
-        fetchAllData(true)
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return db.subscribe(['vehicles', 'tires', 'logs', 'drivers'], () => fetchAllData(true));
   }, [fetchAllData]);
 
   // Date range calculation

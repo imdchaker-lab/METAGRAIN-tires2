@@ -14,6 +14,7 @@ import {
   getActiveDbName,
   getDb,
 } from './src/db/index.ts';
+import { getLayoutTireCount, VEHICLE_LAYOUTS } from './src/constants/vehicleLayouts.ts';
 import {
   logs,
   receivingVoucherItems,
@@ -1366,6 +1367,124 @@ app.post('/api/db/query', requireAuth, async (req: AuthRequest, res) => {
           const ALLOWED_ROLES = new Set(['admin', 'tech', 'maintenance_manager']);
           if (!ALLOWED_ROLES.has(String(payload.role))) {
             return res.status(400).json({ data: null, error: { message: 'الصلاحية المحددة غير صالحة' } });
+          }
+        }
+      }
+    }
+
+    if (table === 'drivers' && action === 'update') {
+      if (!isAdminUser) {
+        return res.status(403).json({
+          data: null,
+          error: { message: 'صلاحيات المسؤول مطلوبة لتعديل معلومات السائق' },
+        });
+      }
+
+      const idFilter = Array.isArray(filters)
+        ? filters.find((f: any) => f?.field === 'id' && f?.operator === 'eq' && typeof f?.value === 'string' && f.value.trim())
+        : null;
+      if (!idFilter) {
+        return res.status(400).json({
+          data: null,
+          error: { message: 'معرف السائق مطلوب لإتمام التعديل' },
+        });
+      }
+
+      if (!payload || typeof payload !== 'object') {
+        return res.status(400).json({
+          data: null,
+          error: { message: 'بيانات التعديل غير صالحة' },
+        });
+      }
+
+      const nextDriverPayload: Record<string, any> = {};
+      if (payload.name !== undefined) {
+        const cleanName = String(payload.name).trim().slice(0, 150);
+        if (!cleanName) {
+          return res.status(400).json({
+            data: null,
+            error: { message: 'يرجى إدخال اسم السائق' },
+          });
+        }
+        nextDriverPayload.name = cleanName;
+      }
+      if (payload.phone !== undefined) {
+        const cleanPhone = payload.phone === null ? null : String(payload.phone).trim().slice(0, 50);
+        nextDriverPayload.phone = cleanPhone || null;
+      }
+      if (payload.licenseNumber !== undefined || payload.license_number !== undefined) {
+        const rawLicense = payload.licenseNumber !== undefined ? payload.licenseNumber : payload.license_number;
+        const cleanLicense = rawLicense === null ? null : String(rawLicense).trim().slice(0, 100);
+        nextDriverPayload.licenseNumber = cleanLicense || null;
+      }
+      if (payload.notes !== undefined) {
+        const cleanNotes = payload.notes === null ? null : String(payload.notes).trim().slice(0, 1000);
+        nextDriverPayload.notes = cleanNotes || null;
+      }
+
+      sanitizedPayload = nextDriverPayload;
+    }
+
+    if (table === 'vehicles' && action === 'update') {
+      const payloadKeys = payload && typeof payload === 'object' ? Object.keys(payload) : [];
+      const onlyDriverUpdate =
+        payloadKeys.length > 0 &&
+        payloadKeys.every((k) => k === 'driverId' || k === 'driver_id');
+
+      if (!onlyDriverUpdate) {
+        if (!isAdminUser) {
+          return res.status(403).json({
+            data: null,
+            error: { message: 'صلاحيات المسؤول مطلوبة لتعديل تفاصيل المركبة' },
+          });
+        }
+
+        const idFilter = Array.isArray(filters)
+          ? filters.find((f: any) => f?.field === 'id' && f?.operator === 'eq' && typeof f?.value === 'string' && f.value.trim())
+          : null;
+        if (!idFilter) {
+          return res.status(400).json({
+            data: null,
+            error: { message: 'معرف المركبة مطلوب لإتمام التعديل' },
+          });
+        }
+
+        const rawPlate = payload?.plateNumber ?? payload?.plate_number;
+        if (rawPlate !== undefined && !String(rawPlate).trim()) {
+          return res.status(400).json({
+            data: null,
+            error: { message: 'يرجى إدخال رقم اللوحة' },
+          });
+        }
+
+        const rawLayout = payload?.layoutType ?? payload?.layout_type;
+        if (rawLayout !== undefined) {
+          const layoutKey = String(rawLayout).trim();
+          if (!VEHICLE_LAYOUTS[layoutKey]) {
+            return res.status(400).json({
+              data: null,
+              error: { message: 'مخطط العجلات المختار غير صالح' },
+            });
+          }
+
+          const newSlotCount = getLayoutTireCount(layoutKey);
+          const dbInstance = getDb();
+          const mountedOnVehicle = await dbInstance
+            .select({ currentPosition: tires.currentPosition })
+            .from(tires)
+            .where(and(eq(tires.currentVehicleId, idFilter.value), eq(tires.status, 'mounted')));
+
+          const outOfBounds = mountedOnVehicle.some(
+            (t) => t.currentPosition !== null && t.currentPosition !== undefined && t.currentPosition >= newSlotCount
+          );
+          if (outOfBounds) {
+            return res.status(400).json({
+              data: null,
+              error: {
+                message:
+                  'لا يمكن تغيير مخطط العجلات لعدد أقل مع وجود عجلات مركبة في المواضع الإضافية. يرجى فكها أولاً.',
+              },
+            });
           }
         }
       }

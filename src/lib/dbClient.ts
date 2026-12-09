@@ -36,14 +36,19 @@ function setupRealtimeStream() {
       } catch {}
     };
     sseSource.onerror = () => {
-      console.warn('Real-time stream reconnecting...');
+      console.warn('Real-time PostgreSQL stream reconnecting...');
     };
   } catch (err) {
     console.warn('Failed to establish EventSource stream:', err);
   }
 }
 
-class QueryBuilder {
+export interface DbQueryResult<T = any> {
+  data: T;
+  error: { message: string } | null;
+}
+
+class QueryBuilder implements PromiseLike<DbQueryResult> {
   private table: string;
   private action: 'select' | 'insert' | 'update' | 'upsert' | 'delete' = 'select';
   private filters: Array<{ field: string; operator: string; value: any }> = [];
@@ -121,7 +126,7 @@ class QueryBuilder {
     return this;
   }
 
-  private async execute() {
+  private async execute(): Promise<DbQueryResult> {
     const token = localStorage.getItem('auth_token') || '';
     const res = await fetch('/api/db/query', {
       method: 'POST',
@@ -150,12 +155,15 @@ class QueryBuilder {
     return { data: body.data, error: body.error || null };
   }
 
-  then(onfulfilled: any, onrejected?: any) {
+  then<TResult1 = DbQueryResult, TResult2 = never>(
+    onfulfilled?: ((value: DbQueryResult) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
+  ): Promise<TResult1 | TResult2> {
     return this.execute().then(onfulfilled, onrejected);
   }
 }
 
-export const supabase = {
+export const db = {
   auth: {
     async signInWithPassword({ email, identifier, password }: any) {
       try {
@@ -250,63 +258,51 @@ export const supabase = {
     return new QueryBuilder(table);
   },
 
-  channel(_name: string) {
+  subscribe(tables: string[], callback: () => void): () => void {
     setupRealtimeStream();
-    const handlers: Array<{ table: string; id: string; callback: () => void }> = [];
+    const entries = tables.map((table) => ({
+      table,
+      id: `${table}_${Math.random().toString(36).slice(2)}`,
+    }));
 
-    const ch = {
-      _handlers: handlers,
-      on(_event: string, filter: any, callback: () => void) {
-        const id = `${filter.table}_${Math.random().toString(36).slice(2)}`;
-        handlers.push({ table: filter.table, id, callback });
-        return ch;
-      },
-      subscribe() {
-        handlers.forEach((h) => {
-          const list = realtimeListeners.get(h.table) || [];
-          list.push({ id: h.id, callback: h.callback });
-          realtimeListeners.set(h.table, list);
-        });
-        return ch;
-      },
-    };
-    return ch;
-  },
+    for (const entry of entries) {
+      const list = realtimeListeners.get(entry.table) || [];
+      list.push({ id: entry.id, callback });
+      realtimeListeners.set(entry.table, list);
+    }
 
-  removeChannel(ch: any) {
-    if (!ch?._handlers) return;
-    for (const h of ch._handlers) {
-      const list = realtimeListeners.get(h.table);
-      if (list) {
-        realtimeListeners.set(
-          h.table,
-          list.filter((item) => item.id !== h.id)
-        );
+    return () => {
+      for (const entry of entries) {
+        const list = realtimeListeners.get(entry.table);
+        if (list) {
+          realtimeListeners.set(
+            entry.table,
+            list.filter((item) => item.id !== entry.id)
+          );
+        }
       }
+    };
+  },
+};
+
+export const authAdmin = {
+  async createUser({ email, password, options }: any) {
+    try {
+      const res = await fetch('/api/auth/signup', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('auth_token') || ''}`,
+        },
+        body: JSON.stringify({ email, password, options }),
+      });
+
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'فشل إنشاء حساب المستخدم');
+
+      return { data: body.data, error: null };
+    } catch (err: any) {
+      return { data: { user: null }, error: { message: err.message } };
     }
   },
-} as any;
-
-export const supabaseAdmin = {
-  auth: {
-    async signUp({ email, password, options }: any) {
-      try {
-        const res = await fetch('/api/auth/signup', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${localStorage.getItem('auth_token') || ''}`,
-          },
-          body: JSON.stringify({ email, password, options }),
-        });
-
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.error || 'فشل إنشاء حساب المستخدم');
-
-        return { data: body.data, error: null };
-      } catch (err: any) {
-        return { data: { user: null }, error: { message: err.message } };
-      }
-    },
-  },
-} as any;
+};

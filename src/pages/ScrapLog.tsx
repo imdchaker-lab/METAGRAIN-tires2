@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { useAuth } from '../contexts/AuthContext';
 import { Tire, TireCondition, TireLog, Vehicle } from '../types';
 import { getTireConditionMeta } from '../constants/tireConditions';
@@ -30,9 +30,9 @@ export default function ScrapLog() {
   const fetchScrapData = async () => {
     try {
       const [{ data: tiresData }, { data: logsData }, { data: vehiclesData }] = await Promise.all([
-        supabase.from('tires').select('*').eq('status', 'scrap').order('created_at', { ascending: false }),
-        supabase.from('logs').select('*').eq('action', 'scrap').order('timestamp', { ascending: false }),
-        supabase.from('vehicles').select('*'),
+        db.from('tires').select('*').eq('status', 'scrap').order('created_at', { ascending: false }),
+        db.from('logs').select('*').eq('action', 'scrap').order('timestamp', { ascending: false }),
+        db.from('vehicles').select('*'),
       ]);
 
       if (tiresData) {
@@ -102,22 +102,14 @@ export default function ScrapLog() {
   useEffect(() => {
     fetchScrapData();
 
-    const channel = supabase
-      .channel('scrap_log_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tires' }, fetchScrapData)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'logs' }, fetchScrapData)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return db.subscribe(['tires', 'logs'], fetchScrapData);
   }, []);
 
   const handleSaveScrapPhoto = async () => {
     if (!editingPhotoTire || !isTech || savingPhoto) return;
     setSavingPhoto(true);
     try {
-      const { error } = await supabase
+      const { error } = await db
         .from('tires')
         .update({ scrapImageUrl: draftPhotoUrl || null })
         .eq('id', editingPhotoTire.id);

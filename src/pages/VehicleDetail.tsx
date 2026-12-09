@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { Vehicle, Tire, TireCondition, TireLog, UserProfile, Driver } from '../types';
 import { useAuth } from '../contexts/AuthContext';
-import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode } from 'lucide-react';
+import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
 import TruckVisual from '../components/TruckVisual';
 import BarcodeScannerModal from '../components/BarcodeScannerModal';
 import ImageUploadField from '../components/ImageUploadField';
+import VehicleFormModal, { VehicleFormValues } from '../components/VehicleFormModal';
 import { VEHICLE_LAYOUTS } from '../constants/vehicleLayouts';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
 import { cn } from '../lib/utils';
@@ -38,6 +39,9 @@ export default function VehicleDetail() {
   const [isDriverModalOpen, setIsDriverModalOpen] = useState(false);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isEditVehicleModalOpen, setIsEditVehicleModalOpen] = useState(false);
+  const [isEditingVehicle, setIsEditingVehicle] = useState(false);
+  const [editVehicleError, setEditVehicleError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isUpdatingDriver, setIsUpdatingDriver] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -60,7 +64,7 @@ export default function VehicleDetail() {
     
     try {
       // Fetch maintenance logs
-      const { data: logData } = await supabase
+      const { data: logData } = await db
         .from('logs')
         .select('*')
         .eq('vehicleId', id)
@@ -78,7 +82,7 @@ export default function VehicleDetail() {
       })) as TireLog[]);
 
       // Fetch vehicle
-      const { data: vehicleData } = await supabase
+      const { data: vehicleData } = await db
         .from('vehicles')
         .select('*')
         .eq('id', id)
@@ -93,7 +97,7 @@ export default function VehicleDetail() {
       } as Vehicle);
 
       // Fetch mounted tires
-      const { data: tireData } = await supabase
+      const { data: tireData } = await db
         .from('tires')
         .select('*')
         .eq('currentVehicleId', id)
@@ -117,7 +121,7 @@ export default function VehicleDetail() {
       }
 
       // Fetch drivers
-      const { data: driverData } = await supabase
+      const { data: driverData } = await db
         .from('drivers')
         .select('*')
         .order('created_at', { ascending: false });
@@ -128,14 +132,14 @@ export default function VehicleDetail() {
       })) as Driver[]);
 
       // Fetch tech/staff
-      const { data: techData } = await supabase
+      const { data: techData } = await db
         .from('profiles')
         .select('*')
         .in('role', ['admin', 'tech', 'maintenance_manager']);
       if (techData) setTechs(techData as UserProfile[]);
 
       // Fetch tires in stock for replacement / rotation
-      const { data: stockData } = await supabase
+      const { data: stockData } = await db
         .from('tires')
         .select('*')
         .eq('status', 'stock')
@@ -153,7 +157,7 @@ export default function VehicleDetail() {
 
       // Fetch preselected tire
       if (installTireId) {
-        const { data: preTire } = await supabase
+        const { data: preTire } = await db
           .from('tires')
           .select('*')
           .eq('id', installTireId)
@@ -175,18 +179,7 @@ export default function VehicleDetail() {
   useEffect(() => {
     fetchData();
 
-    // Real-time subscriptions
-    const channel = supabase
-      .channel(`vehicle_detail_${id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicles', filter: `id=eq.${id}` }, fetchData)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tires' }, fetchData)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'logs', filter: `vehicleId=eq.${id}` }, fetchData)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, fetchData)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return db.subscribe(['vehicles', 'tires', 'logs', 'drivers'], fetchData);
   }, [id, installTireId]);
 
   // Handle tech default once profile and list are loaded
@@ -314,7 +307,7 @@ export default function VehicleDetail() {
                 currentPosition: null
               };
 
-        const { error: unmountError } = await supabase
+        const { error: unmountError } = await db
           .from('tires')
           .update(oldTireUpdatePayload)
           .eq('id', activeTire.id);
@@ -327,7 +320,7 @@ export default function VehicleDetail() {
           stockTires.find(t => t.id === replacementTireId);
 
         if (targetStockTire) {
-          const { error: mountError } = await supabase
+          const { error: mountError } = await db
             .from('tires')
             .update({
               status: 'mounted',
@@ -340,14 +333,14 @@ export default function VehicleDetail() {
           if (mountError) throw mountError;
           tireId = targetStockTire.id;
         } else {
-          const { data: existingTire } = await supabase
+          const { data: existingTire } = await db
             .from('tires')
             .select('*')
             .eq('serialNumber', serialNumber)
             .maybeSingle();
 
           if (existingTire) {
-            const { error: updateError } = await supabase
+            const { error: updateError } = await db
               .from('tires')
               .update({
                 status: 'mounted',
@@ -360,7 +353,7 @@ export default function VehicleDetail() {
             if (updateError) throw updateError;
             tireId = existingTire.id;
           } else {
-            const { data: newTireData, error } = await supabase
+            const { data: newTireData, error } = await db
               .from('tires')
               .insert([{
                 serialNumber,
@@ -392,7 +385,7 @@ export default function VehicleDetail() {
 
         if (selectedStockTire) {
           console.log('Mounting selected stock tire...');
-          const { error } = await supabase
+          const { error } = await db
             .from('tires')
             .update({
               status: 'mounted',
@@ -407,7 +400,7 @@ export default function VehicleDetail() {
         } else {
           console.log('Creating new tire record...');
           // First check if a tire with this serial number already exists in stock
-          const { data: existingTire } = await supabase
+          const { data: existingTire } = await db
             .from('tires')
             .select('*')
             .eq('serialNumber', serialNumber)
@@ -415,7 +408,7 @@ export default function VehicleDetail() {
 
           if (existingTire) {
             console.log('Tire exists in inventory, updating its status...');
-            const { error: updateError } = await supabase
+            const { error: updateError } = await db
               .from('tires')
               .update({
                 status: 'mounted',
@@ -428,7 +421,7 @@ export default function VehicleDetail() {
             if (updateError) throw updateError;
             tireId = existingTire.id;
           } else {
-            const { data: newTireData, error } = await supabase
+            const { data: newTireData, error } = await db
               .from('tires')
               .insert([{
                 serialNumber,
@@ -452,7 +445,7 @@ export default function VehicleDetail() {
         logNotes = 'تركيب جديد';
       } else {
         console.log('Updating existing tire record:', activeTire.id);
-        const { error } = await supabase
+        const { error } = await db
           .from('tires')
           .update({
             serialNumber,
@@ -489,7 +482,7 @@ export default function VehicleDetail() {
         logEntry.driverName = drivers.find(d => d.id === drId)?.name || 'غير معروف';
       }
 
-      const { error: logError } = await supabase.from('logs').insert([logEntry]);
+      const { error: logError } = await db.from('logs').insert([logEntry]);
       
       if (logError) throw logError;
 
@@ -509,7 +502,7 @@ export default function VehicleDetail() {
           scrapLogEntry.driverId = drId;
           scrapLogEntry.driverName = drivers.find(d => d.id === drId)?.name || 'غير معروف';
         }
-        const { error: scrapLogError } = await supabase.from('logs').insert([scrapLogEntry]);
+        const { error: scrapLogError } = await db.from('logs').insert([scrapLogEntry]);
         if (scrapLogError) console.error('Error logging tire scrap:', scrapLogError);
       }
 
@@ -543,7 +536,7 @@ export default function VehicleDetail() {
     setFormError('');
 
     try {
-      const { error } = await supabase
+      const { error } = await db
         .from('tires')
         .update({
           status: 'stock',
@@ -571,7 +564,7 @@ export default function VehicleDetail() {
         logEntry.driverName = drivers.find(d => d.id === vehicle.driverId)?.name || 'غير معروف';
       }
 
-      const { error: logError } = await supabase.from('logs').insert([logEntry]);
+      const { error: logError } = await db.from('logs').insert([logEntry]);
 
       if (logError) throw logError;
 
@@ -590,7 +583,7 @@ export default function VehicleDetail() {
     if (!vehicle || !id) return;
     setIsUpdatingDriver(true);
     try {
-      const { error } = await supabase
+      const { error } = await db
         .from('vehicles')
         .update({ 
           driverId: drId === '' ? null : drId 
@@ -625,7 +618,7 @@ export default function VehicleDetail() {
     setIsSubmitting(true);
     try {
       // Log the activity BEFORE deletion if there are FK constraints
-      await supabase.from('logs').insert([{
+      await db.from('logs').insert([{
         vehicleId: id,
         positionIndex: 0,
         tireId: '00000000-0000-0000-0000-000000000000',
@@ -637,7 +630,7 @@ export default function VehicleDetail() {
         notes: `حذف مركبة: ${vehicle.plateNumber}`
       }]);
 
-      const { error } = await supabase
+      const { error } = await db
         .from('vehicles')
         .delete()
         .eq('id', id);
@@ -651,7 +644,74 @@ export default function VehicleDetail() {
     }
   };
 
+  const handleSaveVehicleDetails = async (values: VehicleFormValues) => {
+    if (!isAdmin || !vehicle || !id || isEditingVehicle) return;
+    setEditVehicleError(null);
+    setIsEditingVehicle(true);
+
+    try {
+      const { error } = await db
+        .from('vehicles')
+        .update({
+          plateNumber: values.plateNumber,
+          brand: values.brand,
+          type: values.type,
+          layoutType: values.layoutType,
+          driverId: values.driverId ?? null,
+        })
+        .eq('id', id);
+
+      if (error) throw error;
+
+      if (user) {
+        const changes: string[] = [];
+        if (vehicle.plateNumber !== values.plateNumber) {
+          changes.push(`اللوحة: ${vehicle.plateNumber} ← ${values.plateNumber}`);
+        }
+        if ((vehicle.brand || '') !== (values.brand || '')) {
+          changes.push(`الماركة: ${values.brand || 'بدون'}`);
+        }
+        if (vehicle.layoutType !== values.layoutType) {
+          changes.push(
+            `المخطط: ${VEHICLE_LAYOUTS[values.layoutType]?.name || values.layoutType}`
+          );
+        }
+
+        const { error: logError } = await db.from('logs').insert([
+          {
+            vehicleId: id,
+            positionIndex: 0,
+            tireSerialNumber: 'N/A',
+            action: 'update',
+            techId: profile?.uid || user.id,
+            techName: profile?.name || user.email?.split('@')[0] || 'مدير',
+            timestamp: new Date().toISOString(),
+            notes:
+              changes.length > 0
+                ? `تعديل تفاصيل المركبة ${values.plateNumber} (${changes.join(' · ')})`
+                : `تعديل تفاصيل المركبة: ${values.plateNumber}`,
+          },
+        ]);
+        if (logError) console.error('Error logging vehicle update:', logError);
+      }
+
+      setIsEditVehicleModalOpen(false);
+      await fetchData();
+    } catch (error: any) {
+      console.error('Error updating vehicle details:', error);
+      setEditVehicleError(error?.message || 'حدث خطأ أثناء حفظ تعديلات المركبة');
+    } finally {
+      setIsEditingVehicle(false);
+    }
+  };
+
   if (!vehicle) return <div className="p-8 text-center">جاري التحميل...</div>;
+
+  const mountedTirePositions = Object.keys(tires)
+    .map((k) => Number(k))
+    .filter((n) => Number.isFinite(n) && n >= 0);
+  const minRequiredSlots =
+    mountedTirePositions.length > 0 ? Math.max(...mountedTirePositions) + 1 : 0;
 
   const layout = VEHICLE_LAYOUTS[vehicle.layoutType];
 
@@ -709,6 +769,21 @@ export default function VehicleDetail() {
             <FileText className="w-5 h-5 text-indigo-500" />
             <span>عرض التقرير الكامل</span>
           </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditVehicleError(null);
+                setIsEditVehicleModalOpen(true);
+              }}
+              className="flex items-center justify-center gap-2 bg-indigo-50 text-indigo-700 border border-indigo-200 px-4 py-3 rounded-2xl font-bold hover:bg-indigo-100 transition-all shadow-sm whitespace-nowrap"
+              title="تعديل تفاصيل المركبة"
+            >
+              <Pencil className="w-4 h-4" />
+              <span>تعديل التفاصيل</span>
+            </button>
+          )}
 
           {(isAdmin || isMaintenanceManager) && (
             <button 
@@ -1608,6 +1683,24 @@ export default function VehicleDetail() {
             setSerialNumber(code);
           }
         }}
+      />
+
+      <VehicleFormModal
+        isOpen={isEditVehicleModalOpen}
+        mode="edit"
+        initialVehicle={vehicle}
+        drivers={drivers}
+        mountedTireCount={Object.keys(tires).length}
+        minRequiredSlots={minRequiredSlots}
+        isSubmitting={isEditingVehicle}
+        error={editVehicleError}
+        onClose={() => {
+          if (!isEditingVehicle) {
+            setIsEditVehicleModalOpen(false);
+            setEditVehicleError(null);
+          }
+        }}
+        onSubmit={handleSaveVehicleDetails}
       />
     </div>
   );

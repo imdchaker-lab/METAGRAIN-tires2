@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { Settings as SettingsIcon, User, Lock, Save, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import BackupRestoreSection from '../components/BackupRestoreSection';
 
 export default function Settings() {
@@ -27,14 +27,14 @@ export default function Settings() {
     setMessage(null);
 
     try {
-      const { error: profileError } = await supabase
+      const { error: profileError } = await db
         .from('profiles')
         .update({ name })
         .eq('uid', user.id);
 
       if (profileError) throw profileError;
 
-      const { error: authError } = await supabase.auth.updateUser({
+      const { error: authError } = await db.auth.updateUser({
         data: { name }
       });
 
@@ -68,7 +68,7 @@ export default function Settings() {
     setMessage(null);
 
     try {
-      const { error } = await supabase.auth.updateUser({
+      const { error } = await db.auth.updateUser({
         password: newPassword
       });
 

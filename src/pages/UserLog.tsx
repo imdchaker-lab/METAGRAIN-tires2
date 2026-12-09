@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { db } from '../lib/dbClient';
 import { TireLog } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { Clock, Disc, User, Search, Filter, History, Calendar, Layout, PlusCircle, Trash2, Truck } from 'lucide-react';
@@ -18,7 +18,7 @@ export default function UserLog() {
     if (!user) return;
     
     setLoading(true);
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('logs')
       .select('*')
       .eq('techId', user.id)
@@ -45,18 +45,7 @@ export default function UserLog() {
   useEffect(() => {
     fetchUserLogs();
 
-    const channel = supabase
-      .channel('user_log_changes')
-      .on('postgres_changes', { 
-        event: '*', 
-        schema: 'public', 
-        table: 'logs'
-      }, fetchUserLogs)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return db.subscribe(['logs'], fetchUserLogs);
   }, [user]);
 
   const filteredLogs = logs.filter(log => {
