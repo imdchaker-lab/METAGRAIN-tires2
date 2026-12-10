@@ -124,6 +124,28 @@ export default function Vehicles() {
     if (isSubmitting) return;
     if (editingVehicle ? !canEditVehicle : !canAddVehicle) return;
 
+    const normalizePlate = (v?: string | null) =>
+      String(v ?? '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+
+    const targetPlateKey = normalizePlate(values.plateNumber);
+    const hasDuplicatePlate = vehicles.some(
+      (v) =>
+        (!editingVehicle || v.id !== editingVehicle.id) &&
+        normalizePlate(v.plateNumber) === targetPlateKey
+    );
+
+    if (hasDuplicatePlate) {
+      setFormError(
+        editingVehicle
+          ? 'توجد مركبة أخرى مسجلة مسبقاً بنفس رقم اللوحة'
+          : 'توجد مركبة مسجلة مسبقاً بنفس رقم اللوحة'
+      );
+      return;
+    }
+
     setFormError(null);
     setIsSubmitting(true);
 

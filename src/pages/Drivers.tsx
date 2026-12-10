@@ -134,6 +134,56 @@ export default function Drivers() {
       return;
     }
 
+    const normalizeText = (v?: string | null) =>
+      String(v ?? '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+    const normalizePhone = (v?: string | null) =>
+      String(v ?? '')
+        .replace(/[\s\-().+]/g, '')
+        .trim();
+
+    const otherDrivers = editingDriver
+      ? drivers.filter((d) => d.id !== editingDriver.id)
+      : drivers;
+
+    const targetNameKey = normalizeText(trimmedName);
+    if (otherDrivers.some((d) => normalizeText(d.name) === targetNameKey)) {
+      setFormError(
+        editingDriver
+          ? 'يوجد سائق آخر مسجل مسبقاً بنفس الاسم'
+          : 'يوجد سائق مسجل مسبقاً بنفس الاسم'
+      );
+      return;
+    }
+
+    const trimmedLicense = newLicenseNumber.trim();
+    if (trimmedLicense) {
+      const targetLicenseKey = normalizeText(trimmedLicense);
+      if (otherDrivers.some((d) => normalizeText(d.licenseNumber) === targetLicenseKey)) {
+        setFormError(
+          editingDriver
+            ? 'يوجد سائق آخر مسجل مسبقاً بنفس رقم الرخصة'
+            : 'يوجد سائق مسجل مسبقاً بنفس رقم الرخصة'
+        );
+        return;
+      }
+    }
+
+    const trimmedPhone = newPhone.trim();
+    if (trimmedPhone) {
+      const targetPhoneKey = normalizePhone(trimmedPhone);
+      if (targetPhoneKey && otherDrivers.some((d) => normalizePhone(d.phone) === targetPhoneKey)) {
+        setFormError(
+          editingDriver
+            ? 'يوجد سائق آخر مسجل مسبقاً بنفس رقم الهاتف'
+            : 'يوجد سائق مسجل مسبقاً بنفس رقم الهاتف'
+        );
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     setFormError('');
 

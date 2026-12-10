@@ -16,12 +16,14 @@ import {
 } from './src/db/index.ts';
 import { getLayoutTireCount, VEHICLE_LAYOUTS } from './src/constants/vehicleLayouts.ts';
 import {
+  drivers,
   logs,
   receivingVoucherItems,
   receivingVouchers,
   stores,
   tires,
   users,
+  vehicles,
 } from './src/db/schema.ts';
 import {
   getUserByEmail,
@@ -1372,6 +1374,78 @@ app.post('/api/db/query', requireAuth, async (req: AuthRequest, res) => {
       }
     }
 
+    const normalizeTextKey = (value: unknown) =>
+      String(value ?? '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+    const normalizePhoneKey = (value: unknown) =>
+      String(value ?? '')
+        .replace(/[\s\-().+]/g, '')
+        .trim();
+
+    if (table === 'drivers' && action === 'insert') {
+      const items = Array.isArray(payload) ? payload : payload ? [payload] : [];
+      if (items.length === 0) {
+        return res.status(400).json({ data: null, error: { message: 'بيانات السائق مطلوبة' } });
+      }
+
+      const dbInstance = getDb();
+      const existingDrivers = await dbInstance
+        .select({
+          id: drivers.id,
+          name: drivers.name,
+          phone: drivers.phone,
+          licenseNumber: drivers.licenseNumber,
+        })
+        .from(drivers);
+
+      const seenNames = new Set(existingDrivers.map((d) => normalizeTextKey(d.name)).filter(Boolean));
+      const seenLicenses = new Set(
+        existingDrivers.map((d) => normalizeTextKey(d.licenseNumber)).filter(Boolean)
+      );
+      const seenPhones = new Set(
+        existingDrivers.map((d) => normalizePhoneKey(d.phone)).filter(Boolean)
+      );
+
+      for (const item of items) {
+        const nameKey = normalizeTextKey(item?.name);
+        if (!nameKey) {
+          return res.status(400).json({ data: null, error: { message: 'يرجى إدخال اسم السائق' } });
+        }
+        if (seenNames.has(nameKey)) {
+          return res.status(409).json({
+            data: null,
+            error: { message: 'يوجد سائق مسجل مسبقاً بنفس الاسم' },
+          });
+        }
+        seenNames.add(nameKey);
+
+        const rawLicense = item?.licenseNumber ?? item?.license_number;
+        const licenseKey = normalizeTextKey(rawLicense);
+        if (licenseKey) {
+          if (seenLicenses.has(licenseKey)) {
+            return res.status(409).json({
+              data: null,
+              error: { message: 'يوجد سائق مسجل مسبقاً بنفس رقم الرخصة' },
+            });
+          }
+          seenLicenses.add(licenseKey);
+        }
+
+        const phoneKey = normalizePhoneKey(item?.phone);
+        if (phoneKey) {
+          if (seenPhones.has(phoneKey)) {
+            return res.status(409).json({
+              data: null,
+              error: { message: 'يوجد سائق مسجل مسبقاً بنفس رقم الهاتف' },
+            });
+          }
+          seenPhones.add(phoneKey);
+        }
+      }
+    }
+
     if (table === 'drivers' && action === 'update') {
       if (!isAdminUser) {
         return res.status(403).json({
@@ -1422,7 +1496,78 @@ app.post('/api/db/query', requireAuth, async (req: AuthRequest, res) => {
         nextDriverPayload.notes = cleanNotes || null;
       }
 
+      const dbInstance = getDb();
+      const otherDrivers = await dbInstance
+        .select({
+          id: drivers.id,
+          name: drivers.name,
+          phone: drivers.phone,
+          licenseNumber: drivers.licenseNumber,
+        })
+        .from(drivers)
+        .where(ne(drivers.id, idFilter.value));
+
+      if (nextDriverPayload.name !== undefined) {
+        const targetNameKey = normalizeTextKey(nextDriverPayload.name);
+        if (otherDrivers.some((d) => normalizeTextKey(d.name) === targetNameKey)) {
+          return res.status(409).json({
+            data: null,
+            error: { message: 'يوجد سائق آخر مسجل مسبقاً بنفس الاسم' },
+          });
+        }
+      }
+
+      if (nextDriverPayload.licenseNumber) {
+        const targetLicenseKey = normalizeTextKey(nextDriverPayload.licenseNumber);
+        if (otherDrivers.some((d) => normalizeTextKey(d.licenseNumber) === targetLicenseKey)) {
+          return res.status(409).json({
+            data: null,
+            error: { message: 'يوجد سائق آخر مسجل مسبقاً بنفس رقم الرخصة' },
+          });
+        }
+      }
+
+      if (nextDriverPayload.phone) {
+        const targetPhoneKey = normalizePhoneKey(nextDriverPayload.phone);
+        if (otherDrivers.some((d) => normalizePhoneKey(d.phone) === targetPhoneKey)) {
+          return res.status(409).json({
+            data: null,
+            error: { message: 'يوجد سائق آخر مسجل مسبقاً بنفس رقم الهاتف' },
+          });
+        }
+      }
+
       sanitizedPayload = nextDriverPayload;
+    }
+
+    if (table === 'vehicles' && action === 'insert') {
+      const items = Array.isArray(payload) ? payload : payload ? [payload] : [];
+      if (items.length === 0) {
+        return res.status(400).json({ data: null, error: { message: 'بيانات المركبة مطلوبة' } });
+      }
+
+      const dbInstance = getDb();
+      const existingVehicles = await dbInstance
+        .select({ id: vehicles.id, plateNumber: vehicles.plateNumber })
+        .from(vehicles);
+      const seenPlates = new Set(
+        existingVehicles.map((v) => normalizeTextKey(v.plateNumber)).filter(Boolean)
+      );
+
+      for (const item of items) {
+        const rawPlate = item?.plateNumber ?? item?.plate_number;
+        const plateKey = normalizeTextKey(rawPlate);
+        if (!plateKey) {
+          return res.status(400).json({ data: null, error: { message: 'يرجى إدخال رقم اللوحة' } });
+        }
+        if (seenPlates.has(plateKey)) {
+          return res.status(409).json({
+            data: null,
+            error: { message: 'توجد مركبة مسجلة مسبقاً بنفس رقم اللوحة' },
+          });
+        }
+        seenPlates.add(plateKey);
+      }
     }
 
     if (table === 'vehicles' && action === 'update') {
@@ -1450,11 +1595,27 @@ app.post('/api/db/query', requireAuth, async (req: AuthRequest, res) => {
         }
 
         const rawPlate = payload?.plateNumber ?? payload?.plate_number;
-        if (rawPlate !== undefined && !String(rawPlate).trim()) {
-          return res.status(400).json({
-            data: null,
-            error: { message: 'يرجى إدخال رقم اللوحة' },
-          });
+        if (rawPlate !== undefined) {
+          const plateKey = normalizeTextKey(rawPlate);
+          if (!plateKey) {
+            return res.status(400).json({
+              data: null,
+              error: { message: 'يرجى إدخال رقم اللوحة' },
+            });
+          }
+
+          const dbInstance = getDb();
+          const otherVehicles = await dbInstance
+            .select({ id: vehicles.id, plateNumber: vehicles.plateNumber })
+            .from(vehicles)
+            .where(ne(vehicles.id, idFilter.value));
+
+          if (otherVehicles.some((v) => normalizeTextKey(v.plateNumber) === plateKey)) {
+            return res.status(409).json({
+              data: null,
+              error: { message: 'توجد مركبة أخرى مسجلة مسبقاً بنفس رقم اللوحة' },
+            });
+          }
         }
 
         const rawLayout = payload?.layoutType ?? payload?.layout_type;

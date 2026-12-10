@@ -3,13 +3,14 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../lib/dbClient';
 import { Vehicle, Tire, TireCondition, TireLog, UserProfile, Driver } from '../types';
 import { useAuth } from '../contexts/AuthContext';
-import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil } from 'lucide-react';
+import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil, Package } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
 import TruckVisual from '../components/TruckVisual';
 import BarcodeScannerModal from '../components/BarcodeScannerModal';
 import ImageUploadField from '../components/ImageUploadField';
 import VehicleFormModal, { VehicleFormValues } from '../components/VehicleFormModal';
+import StockTirePickerModal from '../components/StockTirePickerModal';
 import { VEHICLE_LAYOUTS } from '../constants/vehicleLayouts';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
 import { cn } from '../lib/utils';
@@ -47,6 +48,7 @@ export default function VehicleDetail() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
+  const [isStockPickerOpen, setIsStockPickerOpen] = useState(false);
 
   // Tire Form
   const [serialNumber, setSerialNumber] = useState('');
@@ -1148,7 +1150,7 @@ export default function VehicleDetail() {
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden"
+              className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
               dir="rtl"
             >
               <div className="p-6 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
@@ -1169,7 +1171,7 @@ export default function VehicleDetail() {
                 </button>
               </div>
 
-              <form onSubmit={handleUpdateTire} className="p-8 space-y-6">
+              <form onSubmit={handleUpdateTire} className="p-8 space-y-6 overflow-y-auto">
                 {formError && (
                   <div className="p-4 bg-red-50 text-red-600 rounded-2xl text-xs font-bold border border-red-100 mb-4">
                     {formError}
@@ -1290,25 +1292,90 @@ export default function VehicleDetail() {
                     </select>
                   </div>
 
-                  {!preselectedTire && (!activeTire || tireModalMode === 'replace') && stockTires.length > 0 && (
-                    <div className="col-span-2">
-                      <label className="block text-sm font-bold text-slate-700 mb-2">
-                        {activeTire ? 'اختيار الإطار البديل من المخزن' : 'اختيار إطار من المخزن (اختياري)'}
-                      </label>
-                      <select
-                        value={replacementTireId}
-                        onChange={(e) => handleSelectStockTire(e.target.value)}
-                        className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-medium"
-                      >
-                        <option value="">-- إدخال بيانات إطار يدوياً أو اختر من المخزن --</option>
-                        {stockTires.map((st) => (
-                          <option key={st.id} value={st.id}>
-                            #{st.serialNumber} — {st.brand} ({st.size})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                  {!preselectedTire && (!activeTire || tireModalMode === 'replace') && (() => {
+                    const selectedStockTire = stockTires.find((st) => st.id === replacementTireId) || null;
+                    const selectedConditionMeta = selectedStockTire
+                      ? getTireConditionMeta(selectedStockTire.condition)
+                      : null;
+
+                    return (
+                      <div className="col-span-2">
+                        <label className="block text-sm font-bold text-slate-700 mb-2">
+                          {activeTire ? 'الإطار البديل من المخزن' : 'اختيار إطار من المخزن (اختياري)'}
+                        </label>
+
+                        {selectedStockTire ? (
+                          <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-2xl flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                                <Disc className="w-5 h-5" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <p className="font-mono font-black text-sm text-slate-900 truncate">
+                                    #{selectedStockTire.serialNumber}
+                                  </p>
+                                  {selectedConditionMeta && (
+                                    <span
+                                      className={cn(
+                                        'px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0',
+                                        selectedConditionMeta.badgeClass
+                                      )}
+                                    >
+                                      {selectedConditionMeta.label}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-600 font-medium truncate">
+                                  {selectedStockTire.brand} · {selectedStockTire.size}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setIsStockPickerOpen(true)}
+                                className="px-3 py-2 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition-colors whitespace-nowrap"
+                              >
+                                تغيير
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSelectStockTire('')}
+                                className="p-2 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 rounded-xl transition-colors"
+                                title="إلغاء اختيار إطار المخزن"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setIsStockPickerOpen(true)}
+                            className="w-full px-4 py-3.5 bg-slate-50 hover:bg-indigo-50/70 border-2 border-dashed border-slate-300 hover:border-indigo-400 rounded-2xl transition-all flex items-center justify-between gap-3 group"
+                          >
+                            <div className="flex items-center gap-3">
+                              <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 group-hover:border-indigo-200 group-hover:text-indigo-600 text-slate-500 flex items-center justify-center transition-colors">
+                                <Package className="w-4 h-4" />
+                              </div>
+                              <div className="text-right">
+                                <p className="text-sm font-bold text-slate-800 group-hover:text-indigo-700 transition-colors">
+                                  اختيار إطار من المخزن
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  افتح قائمة المخزن للبحث واختيار الإطار المناسب
+                                </p>
+                              </div>
+                            </div>
+                            <span className="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold tabular-nums shrink-0">
+                              المتوفر: {stockTires.length}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="col-span-2">
                     <label className="block text-sm font-bold text-slate-700 mb-2">رقم التسلسل (Serial Number)</label>
@@ -1683,6 +1750,17 @@ export default function VehicleDetail() {
             setSerialNumber(code);
           }
         }}
+      />
+
+      <StockTirePickerModal
+        isOpen={isStockPickerOpen}
+        stockTires={stockTires}
+        selectedTireId={replacementTireId}
+        title={activeTire ? 'اختيار الإطار البديل من المخزن' : 'اختيار إطار من المخزن'}
+        subtitle="ابحث بالرقم التسلسلي أو الماركة أو المقاس أو قم بالتصفية حسب الحالة"
+        onSelect={(tire) => handleSelectStockTire(tire ? tire.id : '')}
+        onOpenBarcodeScanner={() => setIsBarcodeScannerOpen(true)}
+        onClose={() => setIsStockPickerOpen(false)}
       />
 
       <VehicleFormModal
