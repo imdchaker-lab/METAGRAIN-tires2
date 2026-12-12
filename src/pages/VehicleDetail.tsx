@@ -15,6 +15,13 @@ import { VEHICLE_LAYOUTS } from '../constants/vehicleLayouts';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
 import { cn } from '../lib/utils';
 
+function toDateTimeLocalValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
+}
+
 export default function VehicleDetail() {
   const { id } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -55,6 +62,7 @@ export default function VehicleDetail() {
   const [brand, setBrand] = useState('');
   const [size, setSize] = useState('');
   const [tireCondition, setTireCondition] = useState<TireCondition>('new');
+  const [installDate, setInstallDate] = useState<string>(() => toDateTimeLocalValue(new Date()));
   const [selectedDriverId, setSelectedDriverId] = useState('');
   const [selectedTechId, setSelectedTechId] = useState('');
 
@@ -214,6 +222,7 @@ export default function VehicleDetail() {
     }
 
     setFormError('');
+    setInstallDate(toDateTimeLocalValue(new Date()));
     setOldTireDisposition('stock');
     setScrapReason('');
     setScrapImageUrl(null);
@@ -286,9 +295,13 @@ export default function VehicleDetail() {
       let tireId = activeTire?.id;
       let logAction: 'install' | 'rotate' | 'update' = 'install';
       let logNotes = 'تركيب جديد';
+      const parsedInstallDate = installDate ? new Date(installDate) : new Date();
+      const chosenInstallIso = !Number.isNaN(parsedInstallDate.getTime())
+        ? parsedInstallDate.toISOString()
+        : new Date().toISOString();
 
       if (isRotation && activeTire) {
-        const nowIso = new Date().toISOString();
+        const nowIso = chosenInstallIso;
         const scrapNote = scrapReason.trim() || 'إتلاف عند التدوير والاستبدال';
 
         // 1. Either return the currently mounted tire to stock OR mark it as scrap (damaged)
@@ -466,6 +479,10 @@ export default function VehicleDetail() {
       }
 
       console.log('Adding log entry...');
+      const eventTimestampIso =
+        logAction === 'install' || logAction === 'rotate'
+          ? chosenInstallIso
+          : new Date().toISOString();
       const logEntry: any = {
         vehicleId: vehicle.id,
         positionIndex: selectedPos,
@@ -474,7 +491,7 @@ export default function VehicleDetail() {
         action: logAction,
         techId: currentTech.uid,
         techName: currentTech.name,
-        timestamp: new Date().toISOString(),
+        timestamp: eventTimestampIso,
         notes: logNotes
       };
       
@@ -497,7 +514,7 @@ export default function VehicleDetail() {
           action: 'scrap',
           techId: currentTech.uid,
           techName: currentTech.name,
-          timestamp: new Date().toISOString(),
+          timestamp: chosenInstallIso,
           notes: scrapReason.trim() || `إتلاف عند الاستبدال بالإطار #${serialNumber}`
         };
         if (drId) {
@@ -1291,6 +1308,24 @@ export default function VehicleDetail() {
                       ))}
                     </select>
                   </div>
+
+                  {(!activeTire || preselectedTire || tireModalMode === 'replace') && (
+                    <div className="col-span-2">
+                      <label className="block text-sm font-bold text-slate-700 mb-2">
+                        تاريخ التركيب
+                      </label>
+                      <div className="relative">
+                        <Calendar className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                        <input
+                          type="datetime-local"
+                          required
+                          value={installDate}
+                          onChange={(e) => setInstallDate(e.target.value)}
+                          className="w-full pr-10 pl-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-medium tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {!preselectedTire && (!activeTire || tireModalMode === 'replace') && (() => {
                     const selectedStockTire = stockTires.find((st) => st.id === replacementTireId) || null;
