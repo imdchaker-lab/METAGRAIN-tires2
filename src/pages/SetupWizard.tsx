@@ -121,7 +121,7 @@ export default function SetupWizard() {
 
   return (
     <div
-      className="min-h-screen bg-slate-950 flex items-center justify-center p-6 relative overflow-hidden font-sans"
+      className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 relative overflow-hidden font-sans"
       dir="rtl"
     >
       <div className="absolute -top-32 -left-32 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl" />
@@ -394,6 +394,13 @@ export default function SetupWizard() {
           </form>
         )}
       </motion.div>
+
+      <footer className="mt-6 text-center text-xs text-slate-500 relative z-10 w-full">
+        <span>جميع الحقوق محفوظة ل </span>
+        <span dir="ltr" className="inline-block font-semibold text-slate-400">
+          IMAD STORE LTD © 2026
+        </span>
+      </footer>
     </div>
   );
 }

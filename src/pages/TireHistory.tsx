@@ -1,106 +1,107 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { db } from '../lib/dbClient';
 import { Tire, TireCondition, TireLog, Vehicle } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
-import { History, ArrowRight, Truck, Calendar, User, Disc, ChevronLeft, Search, Eye } from 'lucide-react';
+import { History, ArrowRight, Truck, Calendar, User, Disc, ChevronLeft, Search, Eye, Pencil } from 'lucide-react';
 import { motion } from 'motion/react';
 import { format } from 'date-fns';
 import ImageLightboxModal from '../components/ImageLightboxModal';
+import EditInstallDateModal, { EditInstallDateTarget } from '../components/EditInstallDateModal';
 
 export default function TireHistory() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isTech, user, profile } = useAuth();
+  const { isTech, isAdmin, user, profile } = useAuth();
   const [tire, setTire] = useState<Tire | null>(null);
   const [logs, setLogs] = useState<TireLog[]>([]);
   const [vehicles, setVehicles] = useState<Record<string, Vehicle>>({});
   const [loading, setLoading] = useState(true);
   const [showScrapPhoto, setShowScrapPhoto] = useState(false);
+  const [editInstallDateTarget, setEditInstallDateTarget] = useState<EditInstallDateTarget | null>(null);
 
-  useEffect(() => {
+  const fetchData = useCallback(async () => {
     if (!id) return;
+    // Fetch tire details
+    const { data: tireData } = await db
+      .from('tires')
+      .select('*')
+      .eq('id', id)
+      .single();
+    
+    if (tireData) {
+      setTire({
+        ...tireData,
+        serialNumber: tireData.serialNumber || tireData.serial_number,
+        condition: (tireData.condition || 'new') as TireCondition,
+        currentVehicleId: tireData.currentVehicleId || tireData.current_vehicle_id,
+        currentPosition: tireData.currentPosition ?? tireData.current_position,
+        mileageAtInstall: tireData.mileageAtInstall || tireData.mileage_at_install,
+        scrapReason: tireData.scrapReason ?? tireData.scrap_reason ?? null,
+        scrappedAt: tireData.scrappedAt ?? tireData.scrapped_at ?? null,
+        scrapImageUrl: tireData.scrapImageUrl ?? tireData.scrap_image_url ?? null,
+      } as Tire);
+    }
+    setLoading(false);
 
-    const fetchData = async () => {
-      // Fetch tire details
-      const { data: tireData, error: tireError } = await db
-        .from('tires')
-        .select('*')
-        .eq('id', id)
-        .single();
-      
-      if (tireData) {
-        setTire({
-          ...tireData,
-          serialNumber: tireData.serialNumber || tireData.serial_number,
-          condition: (tireData.condition || 'new') as TireCondition,
-          currentVehicleId: tireData.currentVehicleId || tireData.current_vehicle_id,
-          currentPosition: tireData.currentPosition ?? tireData.current_position,
-          mileageAtInstall: tireData.mileageAtInstall || tireData.mileage_at_install,
-          scrapReason: tireData.scrapReason ?? tireData.scrap_reason ?? null,
-          scrappedAt: tireData.scrappedAt ?? tireData.scrapped_at ?? null,
-          scrapImageUrl: tireData.scrapImageUrl ?? tireData.scrap_image_url ?? null,
-        } as Tire);
-      }
-      setLoading(false);
+    // Fetch tire logs
+    const { data: logData } = await db
+      .from('logs')
+      .select('*')
+      .eq('tireId', id)
+      .order('timestamp', { ascending: false });
+    
+    if (logData) {
+      const logList = logData.map((l: any) => ({
+        ...l,
+        vehicleId: l.vehicleId || l.vehicle_id,
+        positionIndex: l.positionIndex ?? l.position_index ?? 0,
+        tireId: l.tireId || l.tire_id,
+        tireSerialNumber: l.tireSerialNumber || l.tire_serial_number,
+        techId: l.techId || l.tech_id,
+        techName: l.techName || l.tech_name,
+        driverId: l.driverId || l.driver_id,
+        driverName: l.driverName || l.driver_name
+      })) as TireLog[];
+      setLogs(logList);
 
-      // Fetch tire logs
-      const { data: logData } = await db
-        .from('logs')
-        .select('*')
-        .eq('tireId', id)
-        .order('timestamp', { ascending: false });
-      
-      if (logData) {
-        const logList = logData.map((l: any) => ({
-          ...l,
-          vehicleId: l.vehicleId || l.vehicle_id,
-          positionIndex: l.positionIndex ?? l.position_index ?? 0,
-          tireId: l.tireId || l.tire_id,
-          tireSerialNumber: l.tireSerialNumber || l.tire_serial_number,
-          techId: l.techId || l.tech_id,
-          techName: l.techName || l.tech_name,
-          driverId: l.driverId || l.driver_id,
-          driverName: l.driverName || l.driver_name
-        })) as TireLog[];
-        setLogs(logList);
-
-        // Fetch unique vehicles mentioned in logs (skip warehouse/null vehicle IDs)
-        const vehicleIds = Array.from(
-          new Set(
-            logList
-              .map(l => l.vehicleId)
-              .filter((v): v is string => Boolean(v) && v !== '00000000-0000-0000-0000-000000000000')
-          )
-        );
-        if (vehicleIds.length > 0) {
-          const { data: vehicleData } = await db
-            .from('vehicles')
-            .select('*')
-            .in('id', vehicleIds);
-          
-          if (vehicleData) {
-            const vehicleMap: Record<string, Vehicle> = {};
-            vehicleData.forEach((v: any) => {
-              vehicleMap[v.id] = {
-                ...v,
-                plateNumber: v.plateNumber || v.plate_number,
-                layoutType: v.layoutType || v.layout_type,
-                driverId: v.driverId || v.driver_id,
-                createdAt: v.created_at
-              } as Vehicle;
-            });
-            setVehicles(vehicleMap);
-          }
+      // Fetch unique vehicles mentioned in logs (skip warehouse/null vehicle IDs)
+      const vehicleIds = Array.from(
+        new Set(
+          logList
+            .map(l => l.vehicleId)
+            .filter((v): v is string => Boolean(v) && v !== '00000000-0000-0000-0000-000000000000')
+        )
+      );
+      if (vehicleIds.length > 0) {
+        const { data: vehicleData } = await db
+          .from('vehicles')
+          .select('*')
+          .in('id', vehicleIds);
+        
+        if (vehicleData) {
+          const vehicleMap: Record<string, Vehicle> = {};
+          vehicleData.forEach((v: any) => {
+            vehicleMap[v.id] = {
+              ...v,
+              plateNumber: v.plateNumber || v.plate_number,
+              layoutType: v.layoutType || v.layout_type,
+              driverId: v.driverId || v.driver_id,
+              createdAt: v.created_at
+            } as Vehicle;
+          });
+          setVehicles(vehicleMap);
         }
       }
-    };
+    }
+  }, [id]);
 
+  useEffect(() => {
     fetchData();
 
     return db.subscribe(['tires', 'logs'], fetchData);
-  }, [id]);
+  }, [fetchData]);
 
   const handleConditionChange = async (newCondition: TireCondition) => {
     if (!tire || !isTech) return;
@@ -230,6 +231,55 @@ export default function TireHistory() {
                 {(tire.createdAt || tire.created_at) ? format(new Date(tire.createdAt || tire.created_at || ''), 'yyyy/MM/dd') : '-'}
               </p>
             </div>
+            {(() => {
+              const installLogs = logs
+                .filter((l) => l.action === 'install' || l.action === 'rotate')
+                .sort((a, b) => {
+                  const aCreated = new Date((a as any).createdAt || (a as any).created_at || a.timestamp || 0).getTime();
+                  const bCreated = new Date((b as any).createdAt || (b as any).created_at || b.timestamp || 0).getTime();
+                  return bCreated - aCreated;
+                });
+              const latestInstallLog = installLogs[0] || null;
+              if (!latestInstallLog && tire.status !== 'mounted') return null;
+              const ts = latestInstallLog?.timestamp || tire.createdAt || tire.created_at;
+              return (
+                <div className="bg-indigo-50/70 border border-indigo-100 p-4 rounded-2xl col-span-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-bold text-indigo-500 uppercase tracking-widest mb-1">تاريخ آخر تركيب</p>
+                      <p className="font-black text-slate-900 tabular-nums">
+                        {ts && !Number.isNaN(new Date(ts).getTime())
+                          ? format(new Date(ts), 'yyyy/MM/dd - HH:mm')
+                          : '-'}
+                      </p>
+                    </div>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditInstallDateTarget({
+                            tireId: tire.id,
+                            tireSerialNumber: tire.serialNumber,
+                            logId: latestInstallLog?.id || null,
+                            currentTimestamp: ts || null,
+                            positionLabel:
+                              latestInstallLog
+                                ? `موضع ${(latestInstallLog.positionIndex ?? 0) + 1}`
+                                : tire.currentPosition !== null && tire.currentPosition !== undefined
+                                ? `موضع ${tire.currentPosition + 1}`
+                                : undefined,
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>تعديل التاريخ</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
             {tire.scrapImageUrl && (
               <div className="bg-rose-50/60 border border-rose-100 p-4 rounded-2xl col-span-2 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -295,18 +345,39 @@ export default function TireHistory() {
                             </div>
                           </div>
                           
-                          <div className={cn(
-                            "px-3 py-1 rounded-lg text-xs font-bold w-fit",
-                            log.action === 'install' || log.action === 'add' ? "bg-emerald-100 text-emerald-700" : 
-                            log.action === 'remove' || log.action === 'delete' || log.action === 'scrap' ? "bg-red-100 text-red-700" :
-                            log.action === 'rotate' ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"
-                          )}>
-                            {log.action === 'install' ? 'تركيب' :
-                             log.action === 'remove' ? 'فك' :
-                             log.action === 'scrap' ? 'إتلاف' :
-                             log.action === 'rotate' ? 'تدوير' :
-                             log.action === 'add' ? 'إضافة' :
-                             log.action === 'delete' ? 'حذف' : 'تحديث'}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {isAdmin && (log.action === 'install' || log.action === 'rotate') && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditInstallDateTarget({
+                                    tireId: tire.id,
+                                    tireSerialNumber: tire.serialNumber,
+                                    logId: log.id,
+                                    currentTimestamp: log.timestamp,
+                                    positionLabel: `موضع ${(log.positionIndex ?? 0) + 1}`,
+                                    actionLabel: log.action === 'rotate' ? 'تدوير / استبدال' : 'تركيب',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition-colors"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>تعديل تاريخ التركيب</span>
+                              </button>
+                            )}
+                            <div className={cn(
+                              "px-3 py-1 rounded-lg text-xs font-bold w-fit",
+                              log.action === 'install' || log.action === 'add' ? "bg-emerald-100 text-emerald-700" : 
+                              log.action === 'remove' || log.action === 'delete' || log.action === 'scrap' ? "bg-red-100 text-red-700" :
+                              log.action === 'rotate' ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"
+                            )}>
+                              {log.action === 'install' ? 'تركيب' :
+                               log.action === 'remove' ? 'فك' :
+                               log.action === 'scrap' ? 'إتلاف' :
+                               log.action === 'rotate' ? 'تدوير' :
+                               log.action === 'add' ? 'إضافة' :
+                               log.action === 'delete' ? 'حذف' : 'تحديث'}
+                            </div>
                           </div>
                         </div>
 
@@ -362,6 +433,11 @@ export default function TireHistory() {
         title={`صورة العجلة التالفة #${tire.serialNumber}`}
         subtitle={`${tire.brand} · ${tire.size}${tire.scrapReason ? ` — ${tire.scrapReason}` : ''}`}
         onClose={() => setShowScrapPhoto(false)}
+      />
+      <EditInstallDateModal
+        target={editInstallDateTarget}
+        onClose={() => setEditInstallDateTarget(null)}
+        onSaved={fetchData}
       />
     </div>
   );

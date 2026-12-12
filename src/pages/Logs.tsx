@@ -137,7 +137,7 @@ export default function Logs() {
                     </div>
                   </td>
                   <td className="px-6 py-4">
-                    <p className="text-sm text-slate-500 max-w-xs truncate">{log.notes || '-'}</p>
+                    <p className="text-sm text-slate-600 max-w-md whitespace-normal leading-relaxed">{log.notes || '-'}</p>
                   </td>
                 </tr>
               ))}

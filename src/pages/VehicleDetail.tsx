@@ -3,7 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../lib/dbClient';
 import { Vehicle, Tire, TireCondition, TireLog, UserProfile, Driver } from '../types';
 import { useAuth } from '../contexts/AuthContext';
-import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil, Package } from 'lucide-react';
+import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil, Package, ShieldCheck } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
 import TruckVisual from '../components/TruckVisual';
@@ -11,23 +11,18 @@ import BarcodeScannerModal from '../components/BarcodeScannerModal';
 import ImageUploadField from '../components/ImageUploadField';
 import VehicleFormModal, { VehicleFormValues } from '../components/VehicleFormModal';
 import StockTirePickerModal from '../components/StockTirePickerModal';
+import EditInstallDateModal, { EditInstallDateTarget } from '../components/EditInstallDateModal';
 import { VEHICLE_LAYOUTS } from '../constants/vehicleLayouts';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
+import { toDateTimeLocalValue, updateTireInstallDate } from '../lib/tireInstallDate';
 import { cn } from '../lib/utils';
-
-function toDateTimeLocalValue(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours()
-  )}:${pad(date.getMinutes())}`;
-}
 
 export default function VehicleDetail() {
   const { id } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const installTireId = searchParams.get('installTireId');
   
-  const { user, profile, isTech } = useAuth();
+  const { user, profile, isTech, isAdmin, isMaintenanceManager } = useAuth();
   const navigate = useNavigate();
   
   const [vehicle, setVehicle] = useState<Vehicle | null>(null);
@@ -63,6 +58,10 @@ export default function VehicleDetail() {
   const [size, setSize] = useState('');
   const [tireCondition, setTireCondition] = useState<TireCondition>('new');
   const [installDate, setInstallDate] = useState<string>(() => toDateTimeLocalValue(new Date()));
+  const [initialEditInstallDate, setInitialEditInstallDate] = useState<string>('');
+  const [activeInstallLogId, setActiveInstallLogId] = useState<string | null>(null);
+  const [installDateReason, setInstallDateReason] = useState('');
+  const [editInstallDateTarget, setEditInstallDateTarget] = useState<EditInstallDateTarget | null>(null);
   const [selectedDriverId, setSelectedDriverId] = useState('');
   const [selectedTechId, setSelectedTechId] = useState('');
 
@@ -199,6 +198,21 @@ export default function VehicleDetail() {
     }
   }, [user, isTech, selectedTechId]);
 
+  const findCurrentInstallLog = (tire: Tire): TireLog | null => {
+    const candidates = logs.filter(
+      (l) =>
+        (l.action === 'install' || l.action === 'rotate') &&
+        (l.tireId === tire.id || (!l.tireId && l.tireSerialNumber === tire.serialNumber))
+    );
+    if (candidates.length === 0) return null;
+    return [...candidates].sort((a, b) => {
+      const aCreated = new Date((a as any).createdAt || (a as any).created_at || a.timestamp || 0).getTime();
+      const bCreated = new Date((b as any).createdAt || (b as any).created_at || b.timestamp || 0).getTime();
+      if (bCreated !== aCreated) return bCreated - aCreated;
+      return new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime();
+    })[0];
+  };
+
   const handleSelectTire = (pos: number, tire?: Tire) => {
     console.log('Selecting tire position:', pos, tire);
     setSelectedPos(pos);
@@ -212,17 +226,38 @@ export default function VehicleDetail() {
       setTireCondition((preselectedTire.condition || 'new') as TireCondition);
       setReplacementTireId(preselectedTire.id);
       setTireModalMode(tire ? 'replace' : 'edit');
-    } else {
-      setSerialNumber(tire?.serialNumber || '');
-      setBrand(tire?.brand || '');
-      setSize(tire?.size || '');
-      setTireCondition((tire?.condition || 'new') as TireCondition);
+      setInstallDate(toDateTimeLocalValue(new Date()));
+      setInitialEditInstallDate('');
+      setActiveInstallLogId(null);
+    } else if (tire) {
+      setSerialNumber(tire.serialNumber || '');
+      setBrand(tire.brand || '');
+      setSize(tire.size || '');
+      setTireCondition((tire.condition || 'new') as TireCondition);
       setReplacementTireId('');
       setTireModalMode('edit');
+      const currentInstallLog = findCurrentInstallLog(tire);
+      const rawInstallTs = currentInstallLog?.timestamp || tire.createdAt || tire.created_at;
+      const formattedInstall = rawInstallTs
+        ? toDateTimeLocalValue(new Date(rawInstallTs))
+        : toDateTimeLocalValue(new Date());
+      setInstallDate(formattedInstall);
+      setInitialEditInstallDate(formattedInstall);
+      setActiveInstallLogId(currentInstallLog?.id || null);
+    } else {
+      setSerialNumber('');
+      setBrand('');
+      setSize('');
+      setTireCondition('new');
+      setReplacementTireId('');
+      setTireModalMode('edit');
+      setInstallDate(toDateTimeLocalValue(new Date()));
+      setInitialEditInstallDate('');
+      setActiveInstallLogId(null);
     }
 
     setFormError('');
-    setInstallDate(toDateTimeLocalValue(new Date()));
+    setInstallDateReason('');
     setOldTireDisposition('stock');
     setScrapReason('');
     setScrapImageUrl(null);
@@ -460,17 +495,45 @@ export default function VehicleDetail() {
         logNotes = 'تركيب جديد';
       } else {
         console.log('Updating existing tire record:', activeTire.id);
-        const { error } = await db
-          .from('tires')
-          .update({
-            serialNumber,
-            brand,
-            size,
-            condition: tireCondition
-          })
-          .eq('id', activeTire.id);
-        
-        if (error) throw error;
+        const metadataChanged =
+          serialNumber.trim() !== (activeTire.serialNumber || '').trim() ||
+          brand.trim() !== (activeTire.brand || '').trim() ||
+          size.trim() !== (activeTire.size || '').trim() ||
+          tireCondition !== (activeTire.condition || 'new');
+        const installDateChanged =
+          isAdmin && Boolean(installDate) && installDate !== initialEditInstallDate;
+
+        if (metadataChanged) {
+          const { error } = await db
+            .from('tires')
+            .update({
+              serialNumber,
+              brand,
+              size,
+              condition: tireCondition
+            })
+            .eq('id', activeTire.id);
+          
+          if (error) throw error;
+        }
+
+        if (installDateChanged) {
+          const { error: dateError } = await updateTireInstallDate({
+            tireId: activeTire.id,
+            installDateIso: chosenInstallIso,
+            logId: activeInstallLogId,
+            reason: installDateReason.trim() || undefined,
+          });
+          if (dateError) throw new Error(dateError.message);
+        }
+
+        if (!metadataChanged) {
+          setIsTireModalOpen(false);
+          setInstallDateReason('');
+          fetchData();
+          return;
+        }
+
         logAction = 'update';
         const condLabel = getTireConditionMeta(tireCondition).label;
         logNotes = tireCondition !== (activeTire.condition || 'new')
@@ -621,8 +684,6 @@ export default function VehicleDetail() {
     }
   };
 
-  const { isAdmin, isMaintenanceManager } = useAuth();
-  
   const handleDeleteClick = () => {
     if (Object.keys(tires).length > 0) {
       setDeleteError('لا يمكن حذف المركبة المنتظمة حالياً. يرجى فك كافة الإطارات وإعادتها للمخزن أولاً.');
@@ -927,9 +988,30 @@ export default function VehicleDetail() {
                                   <span className="mr-2 text-indigo-600 font-mono text-sm px-2 py-0.5 bg-indigo-50 rounded-md">#{log.tireSerialNumber}</span>
                                 )}
                               </p>
-                              <p className="text-xs text-slate-500 flex items-center gap-1 mt-1">
-                                <Calendar className="w-3 h-3 text-slate-400" />
-                                {log.timestamp ? format(new Date(log.timestamp), 'yyyy/MM/dd - HH:mm') : 'جاري التحميل...'}
+                              <p className="text-xs text-slate-500 flex items-center gap-2 mt-1 flex-wrap">
+                                <span className="inline-flex items-center gap-1">
+                                  <Calendar className="w-3 h-3 text-slate-400" />
+                                  {log.timestamp ? format(new Date(log.timestamp), 'yyyy/MM/dd - HH:mm') : 'جاري التحميل...'}
+                                </span>
+                                {isAdmin && (log.action === 'install' || log.action === 'rotate') && log.tireId && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditInstallDateTarget({
+                                        tireId: log.tireId,
+                                        tireSerialNumber: log.tireSerialNumber || '-',
+                                        logId: log.id,
+                                        currentTimestamp: log.timestamp,
+                                        positionLabel: `موضع ${(log.positionIndex ?? 0) + 1}`,
+                                        actionLabel: log.action === 'rotate' ? 'تدوير / استبدال' : 'تركيب',
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold transition-colors"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>تعديل تاريخ التركيب</span>
+                                  </button>
+                                )}
                               </p>
                             </div>
                           </div>
@@ -989,6 +1071,7 @@ export default function VehicleDetail() {
                         <th className="p-4 text-xs font-bold text-slate-400 uppercase tracking-wider">الرقم التسلسلي</th>
                         <th className="p-4 text-xs font-bold text-slate-400 uppercase tracking-wider">العلامة التجارية</th>
                         <th className="p-4 text-xs font-bold text-slate-400 uppercase tracking-wider">المقاس</th>
+                        <th className="p-4 text-xs font-bold text-slate-400 uppercase tracking-wider">تاريخ التركيب</th>
                         <th className="p-4 text-xs font-bold text-slate-400 uppercase tracking-wider">الحالة</th>
                       </tr>
                     </thead>
@@ -996,6 +1079,8 @@ export default function VehicleDetail() {
                       {Object.keys(tires).length > 0 ? (
                         (Object.entries(tires) as [string, Tire][]).sort(([a], [b]) => parseInt(a) - parseInt(b)).map(([pos, tire]) => {
                           const conditionMeta = getTireConditionMeta(tire.condition);
+                          const currentInstallLog = findCurrentInstallLog(tire);
+                          const installTs = currentInstallLog?.timestamp || tire.createdAt || tire.created_at;
                           return (
                           <tr key={tire.id} className="hover:bg-slate-50/50 transition-colors">
                             <td className="p-4">
@@ -1016,6 +1101,33 @@ export default function VehicleDetail() {
                             <td className="p-4 text-sm text-slate-600 font-medium">{tire.brand}</td>
                             <td className="p-4 text-sm text-slate-600 font-medium">{tire.size}</td>
                             <td className="p-4">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-bold text-slate-700 tabular-nums whitespace-nowrap">
+                                  {installTs && !Number.isNaN(new Date(installTs).getTime())
+                                    ? format(new Date(installTs), 'yyyy/MM/dd HH:mm')
+                                    : '-'}
+                                </span>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditInstallDateTarget({
+                                        tireId: tire.id,
+                                        tireSerialNumber: tire.serialNumber,
+                                        logId: currentInstallLog?.id || null,
+                                        currentTimestamp: installTs || null,
+                                        positionLabel: `موضع ${parseInt(pos) + 1}`,
+                                      })
+                                    }
+                                    className="p-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-600 transition-colors"
+                                    title="تعديل تاريخ التركيب"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                            <td className="p-4">
                               <span className={cn("px-2.5 py-1 rounded-full text-xs font-bold border", conditionMeta.badgeClass)}>
                                 {conditionMeta.label}
                               </span>
@@ -1025,7 +1137,7 @@ export default function VehicleDetail() {
                         })
                       ) : (
                         <tr>
-                          <td colSpan={5} className="p-12 text-center text-slate-400">
+                          <td colSpan={6} className="p-12 text-center text-slate-400">
                             لا توجد إطارات مركبة حالياً
                           </td>
                         </tr>
@@ -1206,6 +1318,10 @@ export default function VehicleDetail() {
                         setBrand(activeTire.brand);
                         setSize(activeTire.size);
                         setTireCondition((activeTire.condition || 'new') as TireCondition);
+                        if (initialEditInstallDate) {
+                          setInstallDate(initialEditInstallDate);
+                        }
+                        setInstallDateReason('');
                         setFormError('');
                       }}
                       className={cn(
@@ -1224,6 +1340,8 @@ export default function VehicleDetail() {
                         setBrand('');
                         setSize('');
                         setTireCondition('new');
+                        setInstallDate(toDateTimeLocalValue(new Date()));
+                        setInstallDateReason('');
                         setFormError('');
                       }}
                       className={cn(
@@ -1309,7 +1427,7 @@ export default function VehicleDetail() {
                     </select>
                   </div>
 
-                  {(!activeTire || preselectedTire || tireModalMode === 'replace') && (
+                  {(!activeTire || preselectedTire || tireModalMode === 'replace') ? (
                     <div className="col-span-2">
                       <label className="block text-sm font-bold text-slate-700 mb-2">
                         تاريخ التركيب
@@ -1324,6 +1442,58 @@ export default function VehicleDetail() {
                           className="w-full pr-10 pl-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-medium tabular-nums"
                         />
                       </div>
+                    </div>
+                  ) : isAdmin ? (
+                    <div className="col-span-2 space-y-2.5 p-3.5 bg-indigo-50/50 border border-indigo-100 rounded-2xl">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+                          <Calendar className="w-4 h-4 text-indigo-600" />
+                          <span>تاريخ التركيب</span>
+                        </label>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700 text-[11px] font-bold">
+                          <ShieldCheck className="w-3 h-3" />
+                          <span>صلاحية المسؤول</span>
+                        </span>
+                      </div>
+                      <div className="relative">
+                        <Calendar className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                        <input
+                          type="datetime-local"
+                          required
+                          value={installDate}
+                          onChange={(e) => setInstallDate(e.target.value)}
+                          className="w-full pr-10 pl-4 py-2.5 bg-white border border-indigo-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-medium tabular-nums"
+                        />
+                      </div>
+                      {installDate !== initialEditInstallDate ? (
+                        <input
+                          type="text"
+                          maxLength={500}
+                          value={installDateReason}
+                          onChange={(e) => setInstallDateReason(e.target.value)}
+                          placeholder="سبب تعديل تاريخ التركيب (اختياري — يُحفظ في السجل)"
+                          className="w-full px-3.5 py-2.5 bg-white border border-amber-200 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none text-xs"
+                        />
+                      ) : (
+                        <p className="text-[11px] text-slate-500">
+                          أي تعديل في تاريخ التركيب يُسجّل تلقائياً في سجل الصيانة مع اسم المسؤول.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="col-span-2 p-3.5 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-xs text-slate-600">
+                        <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+                        <div>
+                          <p className="font-bold text-slate-700">تاريخ التركيب</p>
+                          <p className="text-[11px] text-slate-400">التعديل متاح للمسؤول فقط</p>
+                        </div>
+                      </div>
+                      <span className="text-xs font-mono font-bold text-slate-700 tabular-nums">
+                        {installDate && !Number.isNaN(new Date(installDate).getTime())
+                          ? format(new Date(installDate), 'yyyy/MM/dd HH:mm')
+                          : '-'}
+                      </span>
                     </div>
                   )}
 
@@ -1814,6 +1984,12 @@ export default function VehicleDetail() {
           }
         }}
         onSubmit={handleSaveVehicleDetails}
+      />
+
+      <EditInstallDateModal
+        target={editInstallDateTarget}
+        onClose={() => setEditInstallDateTarget(null)}
+        onSaved={fetchData}
       />
     </div>
   );

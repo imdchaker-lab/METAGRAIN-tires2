@@ -98,11 +98,19 @@ export default function AppLayout({ children }: LayoutProps) {
       </motion.aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-8 overflow-y-auto print:p-0 print:overflow-visible">
-        <div className="max-w-6xl mx-auto print:max-w-none">
-          {children}
-        </div>
-      </main>
+      <div className="flex-1 flex flex-col min-h-screen overflow-y-auto print:min-h-0 print:overflow-visible">
+        <main className="flex-1 p-8 print:p-0">
+          <div className="max-w-6xl mx-auto print:max-w-none">
+            {children}
+          </div>
+        </main>
+        <footer className="mt-auto py-4 px-8 border-t border-slate-200/70 text-center text-xs font-medium text-slate-400 print:hidden">
+          <span>جميع الحقوق محفوظة ل </span>
+          <span dir="ltr" className="inline-block font-semibold text-slate-500">
+            IMAD STORE LTD © 2026
+          </span>
+        </footer>
+      </div>
     </div>
   );
 }

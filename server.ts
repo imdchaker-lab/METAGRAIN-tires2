@@ -1313,6 +1313,207 @@ app.put('/api/receiving-vouchers/:id', requireAuth, async (req: AuthRequest, res
 });
 
 // ==========================================
+// ADMIN: EDIT TIRE INSTALLATION DATE (WITH AUDIT LOG)
+// ==========================================
+function formatAuditLocalDateTime(date: Date, timezoneOffsetMinutes: number): string {
+  const safeOffset =
+    Number.isFinite(timezoneOffsetMinutes) &&
+    timezoneOffsetMinutes >= -840 &&
+    timezoneOffsetMinutes <= 840
+      ? Math.trunc(timezoneOffsetMinutes)
+      : 0;
+  const shifted = new Date(date.getTime() - safeOffset * 60_000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${shifted.getUTCFullYear()}/${pad(shifted.getUTCMonth() + 1)}/${pad(
+    shifted.getUTCDate()
+  )} ${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}`;
+}
+
+app.patch('/api/tires/:id/install-date', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || req.dbUser.role !== 'admin') {
+      return res.status(403).json({
+        data: null,
+        error: 'صلاحيات المسؤول مطلوبة لتعديل تاريخ تركيب العجلة',
+      });
+    }
+
+    const tireId = String(req.params.id || '').trim();
+    if (!tireId) {
+      return res.status(400).json({ data: null, error: 'معرف العجلة غير صالح' });
+    }
+
+    const { installDate, logId, reason, timezoneOffsetMinutes } = req.body || {};
+    if (!installDate || typeof installDate !== 'string') {
+      return res.status(400).json({ data: null, error: 'يرجى تحديد تاريخ التركيب الجديد' });
+    }
+
+    const parsedDate = new Date(installDate);
+    if (Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ data: null, error: 'تاريخ التركيب المدخل غير صالح' });
+    }
+
+    const cleanLogId = typeof logId === 'string' && logId.trim() ? logId.trim() : null;
+    const cleanReason =
+      typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : null;
+    const tzOffset =
+      typeof timezoneOffsetMinutes === 'number' && Number.isFinite(timezoneOffsetMinutes)
+        ? timezoneOffsetMinutes
+        : 0;
+
+    const db = getDb();
+    const [tire] = await db.select().from(tires).where(eq(tires.id, tireId)).limit(1);
+    if (!tire) {
+      return res.status(404).json({ data: null, error: 'لم يتم العثور على العجلة المطلوبة' });
+    }
+
+    let targetLog: typeof logs.$inferSelect | null = null;
+
+    if (cleanLogId) {
+      const [found] = await db.select().from(logs).where(eq(logs.id, cleanLogId)).limit(1);
+      if (!found) {
+        return res.status(404).json({ data: null, error: 'سجل التركيب المحدد غير موجود' });
+      }
+      if (found.tireId && found.tireId !== tire.id) {
+        return res.status(400).json({ data: null, error: 'سجل التركيب لا يطابق العجلة المحددة' });
+      }
+      if (found.action !== 'install' && found.action !== 'rotate') {
+        return res.status(400).json({
+          data: null,
+          error: 'يمكن تعديل التاريخ فقط لسجلات التركيب أو التدوير والاستبدال',
+        });
+      }
+      targetLog = found;
+    } else {
+      const candidateLogs = await db
+        .select()
+        .from(logs)
+        .where(and(eq(logs.tireId, tire.id), inArray(logs.action, ['install', 'rotate'])))
+        .orderBy(desc(logs.createdAt), desc(logs.timestamp));
+
+      if (tire.currentVehicleId) {
+        targetLog =
+          candidateLogs.find((l) => l.vehicleId === tire.currentVehicleId) ||
+          candidateLogs[0] ||
+          null;
+      } else {
+        targetLog = candidateLogs[0] || null;
+      }
+    }
+
+    const previousDate = targetLog?.timestamp ?? tire.createdAt;
+    const prevMinuteBucket = Math.floor(new Date(previousDate).getTime() / 60_000);
+    const nextMinuteBucket = Math.floor(parsedDate.getTime() / 60_000);
+    if (targetLog && prevMinuteBucket === nextMinuteBucket) {
+      return res.status(400).json({
+        data: null,
+        error: 'التاريخ الجديد مطابق لتاريخ التركيب الحالي',
+      });
+    }
+
+    const adminUid = req.dbUser.uid;
+    const adminName = req.dbUser.name || req.dbUser.email || 'مدير النظام';
+    const now = new Date();
+    const prevFormatted = formatAuditLocalDateTime(new Date(previousDate), tzOffset);
+    const nextFormatted = formatAuditLocalDateTime(parsedDate, tzOffset);
+    const auditNotes = `تعديل تاريخ تركيب العجلة #${tire.serialNumber} من ${prevFormatted} إلى ${nextFormatted}${
+      cleanReason ? ` — السبب: ${cleanReason}` : ''
+    }`;
+
+    const result = await db.transaction(async (tx) => {
+      let updatedInstallLog: typeof logs.$inferSelect;
+
+      if (targetLog) {
+        const [updated] = await tx
+          .update(logs)
+          .set({ timestamp: parsedDate })
+          .where(eq(logs.id, targetLog.id))
+          .returning();
+        updatedInstallLog = updated;
+      } else {
+        const [createdInstall] = await tx
+          .insert(logs)
+          .values({
+            id: crypto.randomUUID(),
+            vehicleId: tire.currentVehicleId ?? null,
+            positionIndex: tire.currentPosition ?? 0,
+            tireId: tire.id,
+            tireSerialNumber: tire.serialNumber,
+            action: 'install',
+            techId: adminUid,
+            techName: adminName,
+            driverId: null,
+            driverName: null,
+            timestamp: parsedDate,
+            notes: 'تحديد تاريخ التركيب بواسطة المسؤول',
+            createdAt: now,
+          })
+          .returning();
+        updatedInstallLog = createdInstall;
+      }
+
+      const [auditLog] = await tx
+        .insert(logs)
+        .values({
+          id: crypto.randomUUID(),
+          vehicleId: updatedInstallLog.vehicleId ?? tire.currentVehicleId ?? null,
+          positionIndex: updatedInstallLog.positionIndex ?? tire.currentPosition ?? 0,
+          tireId: tire.id,
+          tireSerialNumber: tire.serialNumber,
+          action: 'update',
+          techId: adminUid,
+          techName: adminName,
+          driverId: updatedInstallLog.driverId ?? null,
+          driverName: updatedInstallLog.driverName ?? null,
+          timestamp: now,
+          notes: auditNotes,
+          createdAt: now,
+        })
+        .returning();
+
+      return { updatedInstallLog, auditLog };
+    });
+
+    dbEventEmitter.emit('db_changes', { table: 'logs', event: 'UPDATE' });
+    dbEventEmitter.emit('db_changes', { table: 'tires', event: 'UPDATE' });
+
+    return res.json({
+      data: {
+        updatedLog: {
+          ...result.updatedInstallLog,
+          timestamp:
+            result.updatedInstallLog.timestamp instanceof Date
+              ? result.updatedInstallLog.timestamp.toISOString()
+              : result.updatedInstallLog.timestamp,
+          createdAt:
+            result.updatedInstallLog.createdAt instanceof Date
+              ? result.updatedInstallLog.createdAt.toISOString()
+              : result.updatedInstallLog.createdAt,
+        },
+        auditLog: {
+          ...result.auditLog,
+          timestamp:
+            result.auditLog.timestamp instanceof Date
+              ? result.auditLog.timestamp.toISOString()
+              : result.auditLog.timestamp,
+          createdAt:
+            result.auditLog.createdAt instanceof Date
+              ? result.auditLog.createdAt.toISOString()
+              : result.auditLog.createdAt,
+        },
+      },
+      error: null,
+    });
+  } catch (error: any) {
+    console.error('Failed to update tire installation date:', error);
+    return res.status(500).json({
+      data: null,
+      error: 'حدث خطأ أثناء تعديل تاريخ تركيب العجلة',
+    });
+  }
+});
+
+// ==========================================
 // PROTECTED LOCAL POSTGRESQL QUERY ENDPOINT
 // ==========================================
 const ALLOWED_TABLES = new Set<TableName>([
@@ -1345,6 +1546,15 @@ app.post('/api/db/query', requireAuth, async (req: AuthRequest, res) => {
 
     const isAdminUser = req.dbUser?.role === 'admin';
     let sanitizedPayload = payload;
+
+    if (table === 'logs' && (action === 'update' || action === 'delete')) {
+      if (!isAdminUser) {
+        return res.status(403).json({
+          data: null,
+          error: { message: 'صلاحيات المسؤول مطلوبة لتعديل أو حذف السجلات' },
+        });
+      }
+    }
 
     if (table === 'profiles') {
       if (action === 'insert' || action === 'upsert' || action === 'delete') {
