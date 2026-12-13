@@ -25,10 +25,17 @@ export const VEHICLE_TYPE_OPTIONS: VehicleTypeMeta[] = [
   },
   {
     value: 'trailer',
-    label: 'نصف مقطورة / سطحة / براد / تانكر (Semi-Trailer)',
+    label: 'نصف مقطورة / سطحة / براد (Semi-Trailer)',
     shortLabel: 'نصف مقطورة',
     badgeClass: 'bg-emerald-100 text-emerald-700',
     defaultLayout: 'trailer_3axle',
+  },
+  {
+    value: 'tanker_trailer',
+    label: 'نصف مقطورة صهريجية (Tanker Semi-Trailer)',
+    shortLabel: 'نصف مقطورة صهريجية',
+    badgeClass: 'bg-cyan-100 text-cyan-800',
+    defaultLayout: 'tanker_trailer_3axle',
   },
   {
     value: 'full_trailer',
@@ -408,6 +415,68 @@ export const VEHICLE_LAYOUTS: Record<string, VehicleLayout> = {
       { id: 3, tireCount: 4, isSteering: false },
       { id: 4, tireCount: 4, isSteering: false },
       { id: 5, tireCount: 4, isSteering: false },
+    ],
+  },
+
+  // ── Tanker Semi-Trailers (نصف مقطورة صهريجية) ────────────────────────
+  tanker_trailer_2axle: {
+    id: 'tanker_trailer_2axle',
+    category: 'tanker_trailer',
+    name: 'نصف مقطورة صهريجية محورين مفرد (4 عجلات)',
+    axles: [
+      { id: 0, tireCount: 2, isSteering: false },
+      { id: 1, tireCount: 2, isSteering: false },
+    ],
+  },
+  tanker_trailer_2axle_dual: {
+    id: 'tanker_trailer_2axle_dual',
+    category: 'tanker_trailer',
+    name: 'نصف مقطورة صهريجية محورين جنط مزدوج (8 عجلات)',
+    axles: [
+      { id: 0, tireCount: 4, isSteering: false },
+      { id: 1, tireCount: 4, isSteering: false },
+    ],
+  },
+  tanker_trailer_3axle: {
+    id: 'tanker_trailer_3axle',
+    category: 'tanker_trailer',
+    name: 'نصف مقطورة صهريجية 3 محاور مفرد / سوبر سنجل (6 عجلات)',
+    axles: [
+      { id: 0, tireCount: 2, isSteering: false },
+      { id: 1, tireCount: 2, isSteering: false },
+      { id: 2, tireCount: 2, isSteering: false },
+    ],
+  },
+  tanker_trailer_3axle_dual: {
+    id: 'tanker_trailer_3axle_dual',
+    category: 'tanker_trailer',
+    name: 'نصف مقطورة صهريجية 3 محاور جنط مزدوج (12 عجلة)',
+    axles: [
+      { id: 0, tireCount: 4, isSteering: false },
+      { id: 1, tireCount: 4, isSteering: false },
+      { id: 2, tireCount: 4, isSteering: false },
+    ],
+  },
+  tanker_trailer_4axle: {
+    id: 'tanker_trailer_4axle',
+    category: 'tanker_trailer',
+    name: 'نصف مقطورة صهريجية 4 محاور مفرد (8 عجلات)',
+    axles: [
+      { id: 0, tireCount: 2, isSteering: false },
+      { id: 1, tireCount: 2, isSteering: false },
+      { id: 2, tireCount: 2, isSteering: false },
+      { id: 3, tireCount: 2, isSteering: false },
+    ],
+  },
+  tanker_trailer_4axle_dual: {
+    id: 'tanker_trailer_4axle_dual',
+    category: 'tanker_trailer',
+    name: 'نصف مقطورة صهريجية 4 محاور جنط مزدوج (16 عجلة)',
+    axles: [
+      { id: 0, tireCount: 4, isSteering: false },
+      { id: 1, tireCount: 4, isSteering: false },
+      { id: 2, tireCount: 4, isSteering: false },
+      { id: 3, tireCount: 4, isSteering: false },
     ],
   },
 

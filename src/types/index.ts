@@ -52,6 +52,7 @@ export type VehicleType =
   | 'tractor'
   | 'truck'
   | 'trailer'
+  | 'tanker_trailer'
   | 'full_trailer'
   | 'lowbed'
   | 'bus'
@@ -139,6 +140,13 @@ export type VehicleLayoutId =
   | 'trailer_5axle'
   | 'trailer_5axle_dual'
   | 'trailer_6axle_dual'
+  // Tanker semi-trailers (نصف مقطورة صهريجية)
+  | 'tanker_trailer_2axle'
+  | 'tanker_trailer_2axle_dual'
+  | 'tanker_trailer_3axle'
+  | 'tanker_trailer_3axle_dual'
+  | 'tanker_trailer_4axle'
+  | 'tanker_trailer_4axle_dual'
   // Full / Drawbar trailers (مقطورة كاملة / تريلا جر)
   | 'full_trailer_2axle'
   | 'full_trailer_2axle_dual'

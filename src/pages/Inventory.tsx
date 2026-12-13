@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import React from 'react';
 import { db } from '../lib/dbClient';
 import { Tire, TireCondition, Vehicle } from '../types';
-import { Disc, Search, Plus, Filter, PackageOpen, PackageCheck, X, Truck, ArrowLeft, History, Trash2, ScanBarcode } from 'lucide-react';
+import { Disc, Search, Plus, Filter, PackageOpen, PackageCheck, X, Truck, ArrowLeft, History, Trash2, ScanBarcode, AlertTriangle } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
 import { getVehicleTypeMeta } from '../constants/vehicleLayouts';
+import { ALL_TIRE_SIZES, CUSTOM_TIRE_SIZE_VALUE, TIRE_SIZE_GROUPS } from '../constants/tireSizes';
 import { motion, AnimatePresence } from 'motion/react';
 import { useNavigate } from 'react-router-dom';
 import BarcodeScannerModal from '../components/BarcodeScannerModal';
@@ -32,8 +33,24 @@ export default function Inventory() {
   const [serialNumber, setSerialNumber] = useState('');
   const [brand, setBrand] = useState('');
   const [size, setSize] = useState('');
+  const [customSize, setCustomSize] = useState('');
+  const [addFormError, setAddFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
+
+  const extraExistingSizes = useMemo(() => {
+    const standardSet = new Set(ALL_TIRE_SIZES.map((s) => s.toLowerCase()));
+    const extras = new Map<string, string>();
+    for (const tire of tires) {
+      const trimmed = (tire.size || '').trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!standardSet.has(key) && !extras.has(key)) {
+        extras.set(key, trimmed);
+      }
+    }
+    return Array.from(extras.values()).sort((a, b) => a.localeCompare(b));
+  }, [tires]);
 
   const fetchData = async () => {
     try {
@@ -92,19 +109,46 @@ export default function Inventory() {
     (v.plateNumber || "").toLowerCase().includes(vehicleSearch.toLowerCase())
   );
 
+  const closeAddModal = () => {
+    setIsAddModalOpen(false);
+    setAddFormError(null);
+  };
+
   const handleAddTire = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isTech || isSubmitting) return;
 
+    const trimmedSerial = serialNumber.trim();
+    const trimmedBrand = brand.trim();
+    const resolvedSize =
+      size === CUSTOM_TIRE_SIZE_VALUE ? customSize.trim() : size.trim();
+
+    if (!trimmedSerial) {
+      setAddFormError('يرجى إدخال الرقم التسلسلي للإطار');
+      return;
+    }
+    if (!trimmedBrand) {
+      setAddFormError('يرجى إدخال ماركة الإطار');
+      return;
+    }
+    if (!resolvedSize) {
+      setAddFormError(
+        size === CUSTOM_TIRE_SIZE_VALUE
+          ? 'يرجى كتابة المقاس المخصص للإطار'
+          : 'يرجى اختيار مقاس الإطار من القائمة'
+      );
+      return;
+    }
+
+    setAddFormError(null);
     setIsSubmitting(true);
-    console.log('Submitting new tire:', { serialNumber, brand, size });
     try {
       const { data: newTire, error } = await db
         .from('tires')
         .insert([{
-          serialNumber,
-          brand,
-          size,
+          serialNumber: trimmedSerial,
+          brand: trimmedBrand,
+          size: resolvedSize,
           status: 'stock',
           condition: 'new',
           created_at: new Date().toISOString()
@@ -113,19 +157,18 @@ export default function Inventory() {
         .single();
       
       if (error) throw error;
-      console.log('Tire added successfully');
       
       // Log the activity
       if (user) {
         const logEntry: any = {
           positionIndex: 0,
           tireId: newTire.id,
-          tireSerialNumber: serialNumber,
+          tireSerialNumber: trimmedSerial,
           action: 'add',
           techId: user.id,
           techName: profile?.name || user.email?.split('@')[0] || 'مدير',
           timestamp: new Date().toISOString(),
-          notes: `إضافة إطار جديد للمخزن: ${serialNumber}`
+          notes: `إضافة إطار جديد للمخزن: ${trimmedSerial}`
         };
         
         const { error: logError } = await db.from('logs').insert([logEntry]);
@@ -137,9 +180,11 @@ export default function Inventory() {
       setSerialNumber('');
       setBrand('');
       setSize('');
+      setCustomSize('');
+      setAddFormError(null);
     } catch (error: any) {
       console.error('Error adding tire:', error);
-      alert('حدث خطأ أثناء إضافة الإطار: ' + (error.message || ''));
+      setAddFormError('حدث خطأ أثناء إضافة الإطار: ' + (error.message || ''));
     } finally {
       setIsSubmitting(false);
     }
@@ -254,7 +299,10 @@ export default function Inventory() {
               <span>وصل استلام شحنة</span>
             </button>
             <button 
-              onClick={() => setIsAddModalOpen(true)}
+              onClick={() => {
+                setAddFormError(null);
+                setIsAddModalOpen(true);
+              }}
               className="bg-indigo-600 text-white px-5 py-3 rounded-2xl font-bold flex items-center gap-2 hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100 whitespace-nowrap"
             >
               <Plus className="w-5 h-5" />
@@ -392,14 +440,14 @@ export default function Inventory() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setIsAddModalOpen(false)}
+              onClick={closeAddModal}
               className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
             />
             <motion.div 
               initial={{ scale: 0.95, opacity: 0, y: 20 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0, y: 20 }}
-              className="relative w-full max-w-md bg-white rounded-[2.5rem] shadow-2xl p-8"
+              className="relative w-full max-w-md bg-white rounded-[2.5rem] shadow-2xl p-8 max-h-[90vh] overflow-y-auto"
               dir="rtl"
             >
               <div className="flex items-center justify-between mb-8">
@@ -409,12 +457,19 @@ export default function Inventory() {
                   </div>
                   <h2 className="text-xl font-bold text-slate-900">إضافة إطار جديد</h2>
                 </div>
-                <button onClick={() => setIsAddModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
+                <button onClick={closeAddModal} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
                   <X className="w-5 h-5 text-slate-400" />
                 </button>
               </div>
 
               <form onSubmit={handleAddTire} className="space-y-6">
+                {addFormError && (
+                  <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{addFormError}</span>
+                  </div>
+                )}
+
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-slate-500 mr-2">رقم التسلسل (Serial Number)</label>
                   <div className="flex gap-2">
@@ -450,13 +505,55 @@ export default function Inventory() {
 
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-slate-500 mr-2">المقاس (Size)</label>
-                  <input 
+                  <select
                     required
                     value={size}
-                    onChange={(e) => setSize(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm"
-                    placeholder="مثل: 315/80 R22.5"
-                  />
+                    onChange={(e) => {
+                      const nextValue = e.target.value;
+                      setSize(nextValue);
+                      setAddFormError(null);
+                      if (nextValue !== CUSTOM_TIRE_SIZE_VALUE) {
+                        setCustomSize('');
+                      }
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-medium text-slate-800"
+                  >
+                    <option value="">اختر مقاس الإطار...</option>
+                    {TIRE_SIZE_GROUPS.map((group) => (
+                      <optgroup key={group.id} label={group.label}>
+                        {group.sizes.map((tireSize) => (
+                          <option key={tireSize} value={tireSize}>
+                            {tireSize}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                    {extraExistingSizes.length > 0 && (
+                      <optgroup label="مقاسات إضافية مسجلة في المخزن">
+                        {extraExistingSizes.map((tireSize) => (
+                          <option key={tireSize} value={tireSize}>
+                            {tireSize}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <option value={CUSTOM_TIRE_SIZE_VALUE}>أخرى (إضافة قياس يدوياً)</option>
+                  </select>
+                  {size === CUSTOM_TIRE_SIZE_VALUE && (
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      value={customSize}
+                      onChange={(e) => {
+                        setCustomSize(e.target.value);
+                        setAddFormError(null);
+                      }}
+                      className="mt-2.5 w-full bg-white border border-slate-300 rounded-2xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-mono text-left"
+                      dir="ltr"
+                      placeholder="315/80 R22.5"
+                    />
+                  )}
                 </div>
 
                 <button 

@@ -482,7 +482,11 @@ export default function Reports() {
     const tractors = vehicles.filter((v) => v.type === 'tractor').length;
     const trucks = vehicles.filter((v) => v.type === 'truck').length;
     const trailers = vehicles.filter(
-      (v) => v.type === 'trailer' || v.type === 'full_trailer' || v.type === 'lowbed'
+      (v) =>
+        v.type === 'trailer' ||
+        v.type === 'tanker_trailer' ||
+        v.type === 'full_trailer' ||
+        v.type === 'lowbed'
     ).length;
     const others = Math.max(0, vehicles.length - tractors - trucks - trailers);
 

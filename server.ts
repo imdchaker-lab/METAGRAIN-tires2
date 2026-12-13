@@ -1514,6 +1514,363 @@ app.patch('/api/tires/:id/install-date', requireAuth, async (req: AuthRequest, r
 });
 
 // ==========================================
+// TIRE ROTATION: MOVE/SWAP POSITION OR SWAP ACROSS VEHICLES
+// ==========================================
+app.post('/api/tires/rotate-position', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || !RECEIVING_ROLES.has(req.dbUser.role)) {
+      return res.status(403).json({
+        data: null,
+        error: 'صلاحيات غير كافية لتدوير أو تبديل العجلات',
+      });
+    }
+
+    const {
+      mode,
+      sourceTireId,
+      targetPosition,
+      targetVehicleId,
+      targetTireId,
+      techId,
+      timestamp,
+      notes,
+    } = req.body || {};
+
+    if (mode !== 'same_vehicle' && mode !== 'other_vehicle') {
+      return res.status(400).json({ data: null, error: 'نوع عملية التدوير غير صالح' });
+    }
+
+    const cleanSourceTireId = typeof sourceTireId === 'string' ? sourceTireId.trim() : '';
+    if (!cleanSourceTireId) {
+      return res.status(400).json({ data: null, error: 'معرف العجلة الحالية مطلوب' });
+    }
+
+    const eventDate = timestamp ? new Date(String(timestamp)) : new Date();
+    if (Number.isNaN(eventDate.getTime())) {
+      return res.status(400).json({ data: null, error: 'تاريخ العملية المدخل غير صالح' });
+    }
+
+    const cleanCustomNotes =
+      typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 500) : null;
+
+    const db = getDb();
+
+    // Resolve technician (verify against users table if provided; default to authenticated user)
+    let resolvedTechId = req.dbUser.uid;
+    let resolvedTechName = req.dbUser.name || req.dbUser.email || 'مستخدم';
+    if (typeof techId === 'string' && techId.trim() && techId.trim() !== req.dbUser.uid) {
+      const [foundTech] = await db
+        .select({ uid: users.uid, name: users.name, email: users.email })
+        .from(users)
+        .where(eq(users.uid, techId.trim()))
+        .limit(1);
+      if (foundTech) {
+        resolvedTechId = foundTech.uid;
+        resolvedTechName = foundTech.name || foundTech.email;
+      }
+    }
+
+    const [sourceTire] = await db
+      .select()
+      .from(tires)
+      .where(eq(tires.id, cleanSourceTireId))
+      .limit(1);
+
+    if (!sourceTire || sourceTire.status !== 'mounted' || !sourceTire.currentVehicleId) {
+      return res.status(400).json({
+        data: null,
+        error: 'العجلة المحددة غير مركبة حالياً على أي مركبة',
+      });
+    }
+
+    const sourcePos = sourceTire.currentPosition;
+    if (sourcePos === null || sourcePos === undefined) {
+      return res.status(400).json({
+        data: null,
+        error: 'تعذر تحديد موضع العجلة الحالية',
+      });
+    }
+
+    const [sourceVehicle] = await db
+      .select()
+      .from(vehicles)
+      .where(eq(vehicles.id, sourceTire.currentVehicleId))
+      .limit(1);
+
+    if (!sourceVehicle) {
+      return res.status(404).json({ data: null, error: 'المركبة الحالية غير موجودة' });
+    }
+
+    const resolveDriverInfo = async (driverId: string | null | undefined) => {
+      if (!driverId) return { driverId: null, driverName: null };
+      const [dr] = await db
+        .select({ id: drivers.id, name: drivers.name })
+        .from(drivers)
+        .where(eq(drivers.id, driverId))
+        .limit(1);
+      return dr ? { driverId: dr.id, driverName: dr.name } : { driverId: null, driverName: null };
+    };
+
+    const now = new Date();
+
+    if (mode === 'same_vehicle') {
+      const parsedTargetPos = Number(targetPosition);
+      const slotCount = getLayoutTireCount(sourceVehicle.layoutType);
+      if (
+        !Number.isInteger(parsedTargetPos) ||
+        parsedTargetPos < 0 ||
+        parsedTargetPos >= slotCount
+      ) {
+        return res.status(400).json({
+          data: null,
+          error: 'الموضع الجديد المختار غير صالح لهذه المركبة',
+        });
+      }
+
+      if (parsedTargetPos === sourcePos) {
+        return res.status(400).json({
+          data: null,
+          error: 'الموضع الجديد مطابق للموضع الحالي للعجلة',
+        });
+      }
+
+      const [occupantTire] = await db
+        .select()
+        .from(tires)
+        .where(
+          and(
+            eq(tires.currentVehicleId, sourceVehicle.id),
+            eq(tires.status, 'mounted'),
+            eq(tires.currentPosition, parsedTargetPos)
+          )
+        )
+        .limit(1);
+
+      const sourceDriver = await resolveDriverInfo(sourceVehicle.driverId);
+
+      const txResult = await db.transaction(async (tx) => {
+        await tx
+          .update(tires)
+          .set({ currentPosition: parsedTargetPos })
+          .where(eq(tires.id, sourceTire.id));
+
+        if (occupantTire && occupantTire.id !== sourceTire.id) {
+          await tx
+            .update(tires)
+            .set({ currentPosition: sourcePos })
+            .where(eq(tires.id, occupantTire.id));
+
+          const noteSuffix = cleanCustomNotes ? ` — ${cleanCustomNotes}` : '';
+          await tx.insert(logs).values([
+            {
+              id: crypto.randomUUID(),
+              vehicleId: sourceVehicle.id,
+              positionIndex: parsedTargetPos,
+              tireId: sourceTire.id,
+              tireSerialNumber: sourceTire.serialNumber,
+              action: 'rotate',
+              techId: resolvedTechId,
+              techName: resolvedTechName,
+              driverId: sourceDriver.driverId,
+              driverName: sourceDriver.driverName,
+              timestamp: eventDate,
+              notes: `تبادل مواضع على نفس المركبة: نقل الإطار #${sourceTire.serialNumber} من الموضع ${
+                sourcePos + 1
+              } إلى الموضع ${parsedTargetPos + 1} (مقابل الإطار #${occupantTire.serialNumber})${noteSuffix}`,
+              createdAt: now,
+            },
+            {
+              id: crypto.randomUUID(),
+              vehicleId: sourceVehicle.id,
+              positionIndex: sourcePos,
+              tireId: occupantTire.id,
+              tireSerialNumber: occupantTire.serialNumber,
+              action: 'rotate',
+              techId: resolvedTechId,
+              techName: resolvedTechName,
+              driverId: sourceDriver.driverId,
+              driverName: sourceDriver.driverName,
+              timestamp: eventDate,
+              notes: `تبادل مواضع على نفس المركبة: نقل الإطار #${occupantTire.serialNumber} من الموضع ${
+                parsedTargetPos + 1
+              } إلى الموضع ${sourcePos + 1} (مقابل الإطار #${sourceTire.serialNumber})${noteSuffix}`,
+              createdAt: now,
+            },
+          ]);
+
+          return { swapped: true, occupantSerial: occupantTire.serialNumber };
+        }
+
+        const noteSuffix = cleanCustomNotes ? ` — ${cleanCustomNotes}` : '';
+        await tx.insert(logs).values({
+          id: crypto.randomUUID(),
+          vehicleId: sourceVehicle.id,
+          positionIndex: parsedTargetPos,
+          tireId: sourceTire.id,
+          tireSerialNumber: sourceTire.serialNumber,
+          action: 'rotate',
+          techId: resolvedTechId,
+          techName: resolvedTechName,
+          driverId: sourceDriver.driverId,
+          driverName: sourceDriver.driverName,
+          timestamp: eventDate,
+          notes: `تغيير موضع الإطار #${sourceTire.serialNumber} من الموضع ${
+            sourcePos + 1
+          } إلى الموضع ${parsedTargetPos + 1}${noteSuffix}`,
+          createdAt: now,
+        });
+
+        return { swapped: false, occupantSerial: null };
+      });
+
+      dbEventEmitter.emit('db_changes', { table: 'tires', event: 'UPDATE' });
+      dbEventEmitter.emit('db_changes', { table: 'logs', event: 'INSERT' });
+
+      return res.json({ data: { mode: 'same_vehicle', ...txResult }, error: null });
+    }
+
+    // mode === 'other_vehicle'
+    const cleanTargetVehicleId =
+      typeof targetVehicleId === 'string' ? targetVehicleId.trim() : '';
+    const cleanTargetTireId = typeof targetTireId === 'string' ? targetTireId.trim() : '';
+
+    if (!cleanTargetVehicleId || !cleanTargetTireId) {
+      return res.status(400).json({
+        data: null,
+        error: 'يرجى اختيار المركبة الأخرى والعجلة المراد التبادل معها',
+      });
+    }
+
+    if (cleanTargetVehicleId === sourceVehicle.id) {
+      return res.status(400).json({
+        data: null,
+        error: 'يرجى اختيار مركبة مختلفة للتبادل بين المركبات',
+      });
+    }
+
+    if (cleanTargetTireId === sourceTire.id) {
+      return res.status(400).json({
+        data: null,
+        error: 'لا يمكن تبديل العجلة بنفسها',
+      });
+    }
+
+    const [targetVehicle] = await db
+      .select()
+      .from(vehicles)
+      .where(eq(vehicles.id, cleanTargetVehicleId))
+      .limit(1);
+
+    if (!targetVehicle) {
+      return res.status(404).json({ data: null, error: 'المركبة الأخرى غير موجودة' });
+    }
+
+    const [targetTire] = await db
+      .select()
+      .from(tires)
+      .where(eq(tires.id, cleanTargetTireId))
+      .limit(1);
+
+    if (
+      !targetTire ||
+      targetTire.status !== 'mounted' ||
+      targetTire.currentVehicleId !== targetVehicle.id ||
+      targetTire.currentPosition === null ||
+      targetTire.currentPosition === undefined
+    ) {
+      return res.status(400).json({
+        data: null,
+        error: 'العجلة المختارة لم تعد مركبة على المركبة المحددة',
+      });
+    }
+
+    const targetPos = targetTire.currentPosition;
+    const [sourceDriver, targetDriver] = await Promise.all([
+      resolveDriverInfo(sourceVehicle.driverId),
+      resolveDriverInfo(targetVehicle.driverId),
+    ]);
+
+    const noteSuffix = cleanCustomNotes ? ` — ${cleanCustomNotes}` : '';
+
+    await db.transaction(async (tx) => {
+      // Move sourceTire to targetVehicle @ targetPos
+      await tx
+        .update(tires)
+        .set({
+          currentVehicleId: targetVehicle.id,
+          currentPosition: targetPos,
+        })
+        .where(eq(tires.id, sourceTire.id));
+
+      // Move targetTire to sourceVehicle @ sourcePos
+      await tx
+        .update(tires)
+        .set({
+          currentVehicleId: sourceVehicle.id,
+          currentPosition: sourcePos,
+        })
+        .where(eq(tires.id, targetTire.id));
+
+      await tx.insert(logs).values([
+        {
+          id: crypto.randomUUID(),
+          vehicleId: sourceVehicle.id,
+          positionIndex: sourcePos,
+          tireId: targetTire.id,
+          tireSerialNumber: targetTire.serialNumber,
+          action: 'rotate',
+          techId: resolvedTechId,
+          techName: resolvedTechName,
+          driverId: sourceDriver.driverId,
+          driverName: sourceDriver.driverName,
+          timestamp: eventDate,
+          notes: `تبديل بين مركبتين: تركيب الإطار #${targetTire.serialNumber} (قادم من ${
+            targetVehicle.plateNumber
+          } - موضع ${targetPos + 1}) بدل الإطار #${sourceTire.serialNumber}${noteSuffix}`,
+          createdAt: now,
+        },
+        {
+          id: crypto.randomUUID(),
+          vehicleId: targetVehicle.id,
+          positionIndex: targetPos,
+          tireId: sourceTire.id,
+          tireSerialNumber: sourceTire.serialNumber,
+          action: 'rotate',
+          techId: resolvedTechId,
+          techName: resolvedTechName,
+          driverId: targetDriver.driverId,
+          driverName: targetDriver.driverName,
+          timestamp: eventDate,
+          notes: `تبديل بين مركبتين: تركيب الإطار #${sourceTire.serialNumber} (قادم من ${
+            sourceVehicle.plateNumber
+          } - موضع ${sourcePos + 1}) بدل الإطار #${targetTire.serialNumber}${noteSuffix}`,
+          createdAt: now,
+        },
+      ]);
+    });
+
+    dbEventEmitter.emit('db_changes', { table: 'tires', event: 'UPDATE' });
+    dbEventEmitter.emit('db_changes', { table: 'logs', event: 'INSERT' });
+
+    return res.json({
+      data: {
+        mode: 'other_vehicle',
+        swapped: true,
+        sourceVehiclePlate: sourceVehicle.plateNumber,
+        targetVehiclePlate: targetVehicle.plateNumber,
+      },
+      error: null,
+    });
+  } catch (error: any) {
+    console.error('Failed to rotate/swap tire position:', error);
+    return res.status(500).json({
+      data: null,
+      error: 'حدث خطأ أثناء تنفيذ عملية تدوير أو تبديل العجلة',
+    });
+  }
+});
+
+// ==========================================
 // PROTECTED LOCAL POSTGRESQL QUERY ENDPOINT
 // ==========================================
 const ALLOWED_TABLES = new Set<TableName>([

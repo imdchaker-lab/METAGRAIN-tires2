@@ -3,7 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../lib/dbClient';
 import { Vehicle, Tire, TireCondition, TireLog, UserProfile, Driver } from '../types';
 import { useAuth } from '../contexts/AuthContext';
-import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil, Package, ShieldCheck } from 'lucide-react';
+import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil, Package, ShieldCheck, ArrowLeftRight, Truck, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
 import TruckVisual from '../components/TruckVisual';
@@ -12,9 +12,10 @@ import ImageUploadField from '../components/ImageUploadField';
 import VehicleFormModal, { VehicleFormValues } from '../components/VehicleFormModal';
 import StockTirePickerModal from '../components/StockTirePickerModal';
 import EditInstallDateModal, { EditInstallDateTarget } from '../components/EditInstallDateModal';
-import { VEHICLE_LAYOUTS } from '../constants/vehicleLayouts';
+import { VEHICLE_LAYOUTS, getVehicleTypeMeta } from '../constants/vehicleLayouts';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
 import { toDateTimeLocalValue, updateTireInstallDate } from '../lib/tireInstallDate';
+import { rotateTirePosition } from '../lib/tireRotation';
 import { cn } from '../lib/utils';
 
 export default function VehicleDetail() {
@@ -35,6 +36,15 @@ export default function VehicleDetail() {
   const [preselectedTire, setPreselectedTire] = useState<Tire | null>(null);
   const [replacementTireId, setReplacementTireId] = useState('');
   const [tireModalMode, setTireModalMode] = useState<'edit' | 'replace'>('edit');
+  const [replaceSubMode, setReplaceSubMode] = useState<'from_stock' | 'same_vehicle' | 'other_vehicle'>('from_stock');
+  const [targetSameVehiclePos, setTargetSameVehiclePos] = useState<number | null>(null);
+  const [otherVehicles, setOtherVehicles] = useState<Vehicle[]>([]);
+  const [otherVehicleTires, setOtherVehicleTires] = useState<Tire[]>([]);
+  const [loadingOtherVehicles, setLoadingOtherVehicles] = useState(false);
+  const [otherVehicleSearch, setOtherVehicleSearch] = useState('');
+  const [selectedOtherVehicleId, setSelectedOtherVehicleId] = useState('');
+  const [selectedOtherTireId, setSelectedOtherTireId] = useState('');
+  const [rotationNotes, setRotationNotes] = useState('');
   const [oldTireDisposition, setOldTireDisposition] = useState<'stock' | 'scrap'>('stock');
   const [scrapReason, setScrapReason] = useState('');
   const [scrapImageUrl, setScrapImageUrl] = useState<string | null>(null);
@@ -198,6 +208,61 @@ export default function VehicleDetail() {
     }
   }, [user, isTech, selectedTechId]);
 
+  // Load other vehicles & their mounted tires when switching to cross-vehicle swap
+  useEffect(() => {
+    if (!isTireModalOpen || tireModalMode !== 'replace' || replaceSubMode !== 'other_vehicle' || !id) {
+      return;
+    }
+    let cancelled = false;
+    const loadOtherFleet = async () => {
+      setLoadingOtherVehicles(true);
+      try {
+        const [{ data: allVehiclesData }, { data: allMountedData }] = await Promise.all([
+          db.from('vehicles').select('*').order('created_at', { ascending: false }),
+          db.from('tires').select('*').eq('status', 'mounted'),
+        ]);
+        if (cancelled) return;
+
+        if (allVehiclesData) {
+          const normalizedVehicles = allVehiclesData
+            .filter((v: any) => v.id !== id)
+            .map((v: any) => ({
+              ...v,
+              plateNumber: v.plateNumber || v.plate_number,
+              brand: v.brand || null,
+              layoutType: v.layoutType || v.layout_type,
+              driverId: v.driverId || v.driver_id,
+              createdAt: v.created_at,
+            })) as Vehicle[];
+          setOtherVehicles(normalizedVehicles);
+        }
+
+        if (allMountedData) {
+          const normalizedTires = allMountedData
+            .filter((t: any) => (t.currentVehicleId || t.current_vehicle_id) !== id)
+            .map((t: any) => ({
+              ...t,
+              serialNumber: t.serialNumber || t.serial_number,
+              condition: (t.condition || 'new') as TireCondition,
+              currentVehicleId: t.currentVehicleId || t.current_vehicle_id,
+              currentPosition: t.currentPosition ?? t.current_position,
+              mileageAtInstall: t.mileageAtInstall || t.mileage_at_install,
+            })) as Tire[];
+          setOtherVehicleTires(normalizedTires);
+        }
+      } catch (err) {
+        console.error('Error loading other vehicles for swap:', err);
+      } finally {
+        if (!cancelled) setLoadingOtherVehicles(false);
+      }
+    };
+
+    loadOtherFleet();
+    return () => {
+      cancelled = true;
+    };
+  }, [isTireModalOpen, tireModalMode, replaceSubMode, id]);
+
   const findCurrentInstallLog = (tire: Tire): TireLog | null => {
     const candidates = logs.filter(
       (l) =>
@@ -257,6 +322,12 @@ export default function VehicleDetail() {
     }
 
     setFormError('');
+    setReplaceSubMode('from_stock');
+    setTargetSameVehiclePos(null);
+    setOtherVehicleSearch('');
+    setSelectedOtherVehicleId('');
+    setSelectedOtherTireId('');
+    setRotationNotes('');
     setInstallDateReason('');
     setOldTireDisposition('stock');
     setScrapReason('');
@@ -310,7 +381,20 @@ export default function VehicleDetail() {
     }
 
     const isRotation = Boolean(activeTire && (preselectedTire || tireModalMode === 'replace'));
-    if (isRotation && serialNumber.trim() === activeTire?.serialNumber) {
+    const isPositionMove = Boolean(isRotation && !preselectedTire && replaceSubMode === 'same_vehicle');
+    const isCrossVehicleSwap = Boolean(isRotation && !preselectedTire && replaceSubMode === 'other_vehicle');
+
+    if (isPositionMove) {
+      if (targetSameVehiclePos === null) {
+        setFormError('يرجى اختيار الموضع الجديد للعجلة');
+        return;
+      }
+    } else if (isCrossVehicleSwap) {
+      if (!selectedOtherVehicleId || !selectedOtherTireId) {
+        setFormError('يرجى اختيار المركبة الأخرى والعجلة المراد التبادل معها');
+        return;
+      }
+    } else if (isRotation && serialNumber.trim() === activeTire?.serialNumber) {
       setFormError('يرجى اختيار عجلة أخرى من المخزن لاستبدال العجلة الحالية');
       return;
     }
@@ -334,6 +418,39 @@ export default function VehicleDetail() {
       const chosenInstallIso = !Number.isNaN(parsedInstallDate.getTime())
         ? parsedInstallDate.toISOString()
         : new Date().toISOString();
+
+      if (isPositionMove && activeTire && targetSameVehiclePos !== null) {
+        const { error: rotateErr } = await rotateTirePosition({
+          mode: 'same_vehicle',
+          sourceTireId: activeTire.id,
+          targetPosition: targetSameVehiclePos,
+          techId: currentTech.uid,
+          timestampIso: chosenInstallIso,
+          notes: rotationNotes.trim() || undefined,
+        });
+        if (rotateErr) throw new Error(rotateErr.message);
+
+        setIsTireModalOpen(false);
+        fetchData();
+        return;
+      }
+
+      if (isCrossVehicleSwap && activeTire) {
+        const { error: swapErr } = await rotateTirePosition({
+          mode: 'other_vehicle',
+          sourceTireId: activeTire.id,
+          targetVehicleId: selectedOtherVehicleId,
+          targetTireId: selectedOtherTireId,
+          techId: currentTech.uid,
+          timestampIso: chosenInstallIso,
+          notes: rotationNotes.trim() || undefined,
+        });
+        if (swapErr) throw new Error(swapErr.message);
+
+        setIsTireModalOpen(false);
+        fetchData();
+        return;
+      }
 
       if (isRotation && activeTire) {
         const nowIso = chosenInstallIso;
@@ -1291,7 +1408,11 @@ export default function VehicleDetail() {
                   </h3>
                   <p className="text-xs text-slate-500 mt-1">
                     {activeTire && (preselectedTire || tireModalMode === 'replace')
-                      ? 'استبدال العجلة المركبة بعجلة من المخزن'
+                      ? replaceSubMode === 'same_vehicle'
+                        ? 'تغيير موضع العجلة أو تبادلها مع موضع آخر في نفس المركبة'
+                        : replaceSubMode === 'other_vehicle'
+                        ? 'تبديل العجلة الحالية مع عجلة مركبة على مركبة أخرى'
+                        : 'استبدال العجلة المركبة بعجلة من المخزن'
                       : 'تحديث بيانات العجلة أو تركيب عجلة جديدة'}
                   </p>
                 </div>
@@ -1313,6 +1434,7 @@ export default function VehicleDetail() {
                       type="button"
                       onClick={() => {
                         setTireModalMode('edit');
+                        setReplaceSubMode('from_stock');
                         setReplacementTireId('');
                         setSerialNumber(activeTire.serialNumber);
                         setBrand(activeTire.brand);
@@ -1335,6 +1457,11 @@ export default function VehicleDetail() {
                       type="button"
                       onClick={() => {
                         setTireModalMode('replace');
+                        setReplaceSubMode('from_stock');
+                        setTargetSameVehiclePos(null);
+                        setSelectedOtherVehicleId('');
+                        setSelectedOtherTireId('');
+                        setRotationNotes('');
                         setReplacementTireId('');
                         setSerialNumber('');
                         setBrand('');
@@ -1350,12 +1477,69 @@ export default function VehicleDetail() {
                       )}
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      <span>تدوير (استبدال من المخزن)</span>
+                      <span>تدوير واستبدال</span>
                     </button>
                   </div>
                 )}
 
-                {activeTire && (preselectedTire || tireModalMode === 'replace') && (
+                {activeTire && !preselectedTire && tireModalMode === 'replace' && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplaceSubMode('from_stock');
+                        setFormError('');
+                      }}
+                      className={cn(
+                        "py-2.5 px-2 rounded-xl text-xs font-bold border-2 transition-all flex flex-col items-center justify-center gap-1 text-center",
+                        replaceSubMode === 'from_stock'
+                          ? "bg-indigo-50 border-indigo-500 text-indigo-700 shadow-sm"
+                          : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-white"
+                      )}
+                    >
+                      <Package className="w-4 h-4" />
+                      <span>من المخزن</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplaceSubMode('same_vehicle');
+                        setTargetSameVehiclePos(null);
+                        setFormError('');
+                      }}
+                      className={cn(
+                        "py-2.5 px-2 rounded-xl text-xs font-bold border-2 transition-all flex flex-col items-center justify-center gap-1 text-center",
+                        replaceSubMode === 'same_vehicle'
+                          ? "bg-amber-50 border-amber-500 text-amber-800 shadow-sm"
+                          : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-white"
+                      )}
+                    >
+                      <ArrowLeftRight className="w-4 h-4" />
+                      <span>تغيير الموضع</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplaceSubMode('other_vehicle');
+                        setSelectedOtherVehicleId('');
+                        setSelectedOtherTireId('');
+                        setOtherVehicleSearch('');
+                        setFormError('');
+                      }}
+                      className={cn(
+                        "py-2.5 px-2 rounded-xl text-xs font-bold border-2 transition-all flex flex-col items-center justify-center gap-1 text-center",
+                        replaceSubMode === 'other_vehicle'
+                          ? "bg-emerald-50 border-emerald-500 text-emerald-800 shadow-sm"
+                          : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-white"
+                      )}
+                    >
+                      <Truck className="w-4 h-4" />
+                      <span>مركبة أخرى</span>
+                    </button>
+                  </div>
+                )}
+
+                {activeTire && (preselectedTire || (tireModalMode === 'replace' && replaceSubMode === 'from_stock')) && (
                   <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl space-y-3">
                     <div className="text-xs text-amber-900 font-medium leading-relaxed">
                       مصير العجلة المركبة حالياً (<span className="font-mono font-bold">#{activeTire.serialNumber}</span>) بعد فكها:
@@ -1430,7 +1614,9 @@ export default function VehicleDetail() {
                   {(!activeTire || preselectedTire || tireModalMode === 'replace') ? (
                     <div className="col-span-2">
                       <label className="block text-sm font-bold text-slate-700 mb-2">
-                        تاريخ التركيب
+                        {activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode !== 'from_stock'
+                          ? 'تاريخ التدوير / التبديل'
+                          : 'تاريخ التركيب'}
                       </label>
                       <div className="relative">
                         <Calendar className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
@@ -1497,172 +1683,499 @@ export default function VehicleDetail() {
                     </div>
                   )}
 
-                  {!preselectedTire && (!activeTire || tireModalMode === 'replace') && (() => {
-                    const selectedStockTire = stockTires.find((st) => st.id === replacementTireId) || null;
-                    const selectedConditionMeta = selectedStockTire
-                      ? getTireConditionMeta(selectedStockTire.condition)
-                      : null;
+                  {activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode === 'same_vehicle' ? (() => {
+                    const totalSlots = layout?.axles.reduce((acc, a) => acc + a.tireCount, 0) || 0;
+                    const availablePositions = Array.from({ length: totalSlots }, (_, idx) => idx).filter(
+                      (pos) => pos !== selectedPos
+                    );
+                    const occupantAtTarget =
+                      targetSameVehiclePos !== null ? tires[targetSameVehiclePos] || null : null;
 
                     return (
-                      <div className="col-span-2">
-                        <label className="block text-sm font-bold text-slate-700 mb-2">
-                          {activeTire ? 'الإطار البديل من المخزن' : 'اختيار إطار من المخزن (اختياري)'}
-                        </label>
+                      <div className="col-span-2 space-y-4">
+                        <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-2xl text-xs text-amber-900 space-y-1">
+                          <p className="font-bold">
+                            العجلة الحالية: <span className="font-mono">#{activeTire.serialNumber}</span> (موضع {(selectedPos ?? 0) + 1})
+                          </p>
+                          <p className="text-amber-800/90">
+                            اختر الموضع الجديد أدناه؛ إذا كان به عجلة فسيتم تبادل الموضعين تلقائياً.
+                          </p>
+                        </div>
 
-                        {selectedStockTire ? (
-                          <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-2xl flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-                                <Disc className="w-5 h-5" />
-                              </div>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <p className="font-mono font-black text-sm text-slate-900 truncate">
-                                    #{selectedStockTire.serialNumber}
-                                  </p>
-                                  {selectedConditionMeta && (
+                        <div>
+                          <label className="block text-sm font-bold text-slate-700 mb-2">
+                            اختر الموضع الجديد
+                          </label>
+                          <div className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto p-1">
+                            {availablePositions.map((pos) => {
+                              const occupant = tires[pos];
+                              const isSelected = targetSameVehiclePos === pos;
+                              return (
+                                <button
+                                  key={pos}
+                                  type="button"
+                                  onClick={() => {
+                                    setTargetSameVehiclePos(pos);
+                                    setFormError('');
+                                  }}
+                                  className={cn(
+                                    "p-3 rounded-xl border-2 text-right transition-all space-y-1",
+                                    isSelected
+                                      ? "bg-amber-50 border-amber-500 ring-2 ring-amber-500/20 shadow-sm"
+                                      : occupant
+                                      ? "bg-white border-slate-200 hover:border-amber-300"
+                                      : "bg-slate-50 border-dashed border-slate-300 hover:border-emerald-400 hover:bg-emerald-50/40"
+                                  )}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-black text-slate-900">موضع {pos + 1}</span>
                                     <span
                                       className={cn(
-                                        'px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0',
-                                        selectedConditionMeta.badgeClass
+                                        "px-2 py-0.5 rounded-full text-[10px] font-bold",
+                                        occupant
+                                          ? "bg-amber-100 text-amber-800"
+                                          : "bg-emerald-100 text-emerald-700"
                                       )}
                                     >
-                                      {selectedConditionMeta.label}
+                                      {occupant ? 'تبادل' : 'فارغ'}
                                     </span>
+                                  </div>
+                                  {occupant ? (
+                                    <div className="text-[11px] text-slate-600 truncate">
+                                      <span className="font-mono font-bold text-indigo-700">#{occupant.serialNumber}</span>
+                                      <span className="mx-1 text-slate-300">·</span>
+                                      <span>{occupant.brand}</span>
+                                    </div>
+                                  ) : (
+                                    <p className="text-[11px] text-slate-400">نقل إلى موضع فارغ</p>
                                   )}
-                                </div>
-                                <p className="text-xs text-slate-600 font-medium truncate">
-                                  {selectedStockTire.brand} · {selectedStockTire.size}
-                                </p>
-                              </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {targetSameVehiclePos !== null && (
+                          <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-2xl text-xs space-y-1.5">
+                            <p className="font-bold text-indigo-900 flex items-center gap-1.5">
+                              <ArrowLeftRight className="w-4 h-4 text-indigo-600 shrink-0" />
+                              <span>{occupantAtTarget ? 'ملخص تبادل الموضعين:' : 'ملخص تغيير الموضع:'}</span>
+                            </p>
+                            <p className="text-slate-700">
+                              • <span className="font-mono font-bold text-indigo-700">#{activeTire.serialNumber}</span>: موضع {(selectedPos ?? 0) + 1} ← موضع {targetSameVehiclePos + 1}
+                            </p>
+                            {occupantAtTarget && (
+                              <p className="text-slate-700">
+                                • <span className="font-mono font-bold text-amber-700">#{occupantAtTarget.serialNumber}</span>: موضع {targetSameVehiclePos + 1} ← موضع {(selectedPos ?? 0) + 1}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                            ملاحظات التدوير (اختياري)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={500}
+                            value={rotationNotes}
+                            onChange={(e) => setRotationNotes(e.target.value)}
+                            placeholder="مثال: تدوير دوري لموازنة التآكل"
+                            className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none text-xs"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })() : activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode === 'other_vehicle' ? (() => {
+                    const tiresByOtherVehicle = otherVehicleTires.reduce<Record<string, Tire[]>>((acc, t) => {
+                      const vid = t.currentVehicleId;
+                      if (!vid) return acc;
+                      if (!acc[vid]) acc[vid] = [];
+                      acc[vid].push(t);
+                      return acc;
+                    }, {});
+
+                    const q = otherVehicleSearch.trim().toLowerCase();
+                    const filteredVehicles = otherVehicles.filter((v) => {
+                      if (!q) return true;
+                      const mountedList = tiresByOtherVehicle[v.id] || [];
+                      return (
+                        (v.plateNumber || '').toLowerCase().includes(q) ||
+                        (v.brand || '').toLowerCase().includes(q) ||
+                        mountedList.some(
+                          (t) =>
+                            (t.serialNumber || '').toLowerCase().includes(q) ||
+                            (t.brand || '').toLowerCase().includes(q)
+                        )
+                      );
+                    });
+
+                    const chosenOtherVehicle =
+                      otherVehicles.find((v) => v.id === selectedOtherVehicleId) || null;
+                    const chosenOtherVehicleTires = chosenOtherVehicle
+                      ? [...(tiresByOtherVehicle[chosenOtherVehicle.id] || [])].sort(
+                          (a, b) => (a.currentPosition ?? 0) - (b.currentPosition ?? 0)
+                        )
+                      : [];
+                    const chosenOtherTire =
+                      chosenOtherVehicleTires.find((t) => t.id === selectedOtherTireId) || null;
+
+                    return (
+                      <div className="col-span-2 space-y-4">
+                        <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-2xl text-xs text-emerald-900">
+                          <p className="font-bold">
+                            تبادل العجلة الحالية <span className="font-mono">#{activeTire.serialNumber}</span> ({vehicle.plateNumber} · موضع {(selectedPos ?? 0) + 1}) مع عجلة مركبة على مركبة أخرى:
+                          </p>
+                        </div>
+
+                        <div className="space-y-2">
+                          <label className="block text-sm font-bold text-slate-700">
+                            1. اختر المركبة الأخرى
+                          </label>
+                          <div className="relative">
+                            <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={otherVehicleSearch}
+                              onChange={(e) => setOtherVehicleSearch(e.target.value)}
+                              placeholder="ابحث برقم اللوحة أو الماركة أو رقم العجلة..."
+                              className="w-full pr-10 pl-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none text-xs"
+                            />
+                          </div>
+
+                          {loadingOtherVehicles ? (
+                            <div className="p-6 text-center text-xs text-slate-400">
+                              جاري تحميل المركبات...
                             </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
+                          ) : filteredVehicles.length === 0 ? (
+                            <div className="p-5 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-200">
+                              لا توجد مركبات أخرى مطابقة للبحث
+                            </div>
+                          ) : (
+                            <div className="max-h-40 overflow-y-auto space-y-1.5 p-1 border border-slate-200 rounded-2xl bg-slate-50/60">
+                              {filteredVehicles.map((v) => {
+                                const count = (tiresByOtherVehicle[v.id] || []).length;
+                                const isSel = selectedOtherVehicleId === v.id;
+                                const typeMeta = getVehicleTypeMeta(v.type);
+                                return (
+                                  <button
+                                    key={v.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedOtherVehicleId(v.id);
+                                      setSelectedOtherTireId('');
+                                      setFormError('');
+                                    }}
+                                    className={cn(
+                                      "w-full p-2.5 rounded-xl border text-right flex items-center justify-between gap-2 transition-all",
+                                      isSel
+                                        ? "bg-emerald-50 border-emerald-500 shadow-sm"
+                                        : "bg-white border-slate-200 hover:border-emerald-300"
+                                    )}
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-black text-slate-900 truncate">
+                                        {v.plateNumber}
+                                        {v.brand ? ` — ${v.brand}` : ''}
+                                      </p>
+                                      <p className="text-[11px] text-slate-500">{typeMeta.shortLabel}</p>
+                                    </div>
+                                    <span
+                                      className={cn(
+                                        "px-2.5 py-0.5 rounded-full text-[10px] font-bold shrink-0",
+                                        count > 0
+                                          ? "bg-emerald-100 text-emerald-700"
+                                          : "bg-slate-100 text-slate-400"
+                                      )}
+                                    >
+                                      {count} عجلة مركبة
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {chosenOtherVehicle && (
+                          <div className="space-y-2">
+                            <label className="block text-sm font-bold text-slate-700">
+                              2. اختر العجلة من المركبة {chosenOtherVehicle.plateNumber}
+                            </label>
+                            {chosenOtherVehicleTires.length === 0 ? (
+                              <div className="p-4 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-200">
+                                لا توجد عجلات مركبة حالياً على هذه المركبة
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto p-1">
+                                {chosenOtherVehicleTires.map((ot) => {
+                                  const isSel = selectedOtherTireId === ot.id;
+                                  const condMeta = getTireConditionMeta(ot.condition);
+                                  return (
+                                    <button
+                                      key={ot.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedOtherTireId(ot.id);
+                                        setFormError('');
+                                      }}
+                                      className={cn(
+                                        "p-3 rounded-xl border-2 text-right transition-all space-y-1",
+                                        isSel
+                                          ? "bg-emerald-50 border-emerald-500 ring-2 ring-emerald-500/20 shadow-sm"
+                                          : "bg-white border-slate-200 hover:border-emerald-300"
+                                      )}
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[11px] font-black text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">
+                                          موضع {(ot.currentPosition ?? 0) + 1}
+                                        </span>
+                                        <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-bold border", condMeta.badgeClass)}>
+                                          {condMeta.label}
+                                        </span>
+                                      </div>
+                                      <p className="font-mono text-xs font-black text-slate-900 truncate">
+                                        #{ot.serialNumber}
+                                      </p>
+                                      <p className="text-[11px] text-slate-500 truncate">
+                                        {ot.brand} · {ot.size}
+                                      </p>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {chosenOtherVehicle && chosenOtherTire && (
+                          <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-2xl text-xs space-y-1.5">
+                            <p className="font-bold text-indigo-900 flex items-center gap-1.5">
+                              <ArrowLeftRight className="w-4 h-4 text-indigo-600 shrink-0" />
+                              <span>ملخص التبادل بين المركبتين:</span>
+                            </p>
+                            <p className="text-slate-700">
+                              • <span className="font-mono font-bold text-indigo-700">#{activeTire.serialNumber}</span>: تنتقل إلى <span className="font-bold">{chosenOtherVehicle.plateNumber}</span> (موضع {(chosenOtherTire.currentPosition ?? 0) + 1})
+                            </p>
+                            <p className="text-slate-700">
+                              • <span className="font-mono font-bold text-emerald-700">#{chosenOtherTire.serialNumber}</span>: تنتقل إلى <span className="font-bold">{vehicle.plateNumber}</span> (موضع {(selectedPos ?? 0) + 1})
+                            </p>
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                            ملاحظات التبديل (اختياري)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={500}
+                            value={rotationNotes}
+                            onChange={(e) => setRotationNotes(e.target.value)}
+                            placeholder="مثال: تبديل طارئ بين شاحنتين"
+                            className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none text-xs"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })() : (
+                    <>
+                      {!preselectedTire && (!activeTire || tireModalMode === 'replace') && (() => {
+                        const selectedStockTire = stockTires.find((st) => st.id === replacementTireId) || null;
+                        const selectedConditionMeta = selectedStockTire
+                          ? getTireConditionMeta(selectedStockTire.condition)
+                          : null;
+
+                        return (
+                          <div className="col-span-2">
+                            <label className="block text-sm font-bold text-slate-700 mb-2">
+                              {activeTire ? 'الإطار البديل من المخزن' : 'اختيار إطار من المخزن (اختياري)'}
+                            </label>
+
+                            {selectedStockTire ? (
+                              <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-2xl flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                                    <Disc className="w-5 h-5" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <p className="font-mono font-black text-sm text-slate-900 truncate">
+                                        #{selectedStockTire.serialNumber}
+                                      </p>
+                                      {selectedConditionMeta && (
+                                        <span
+                                          className={cn(
+                                            'px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0',
+                                            selectedConditionMeta.badgeClass
+                                          )}
+                                        >
+                                          {selectedConditionMeta.label}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-xs text-slate-600 font-medium truncate">
+                                      {selectedStockTire.brand} · {selectedStockTire.size}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsStockPickerOpen(true)}
+                                    className="px-3 py-2 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition-colors whitespace-nowrap"
+                                  >
+                                    تغيير
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSelectStockTire('')}
+                                    className="p-2 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 rounded-xl transition-colors"
+                                    title="إلغاء اختيار إطار المخزن"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
                               <button
                                 type="button"
                                 onClick={() => setIsStockPickerOpen(true)}
-                                className="px-3 py-2 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition-colors whitespace-nowrap"
+                                className="w-full px-4 py-3.5 bg-slate-50 hover:bg-indigo-50/70 border-2 border-dashed border-slate-300 hover:border-indigo-400 rounded-2xl transition-all flex items-center justify-between gap-3 group"
                               >
-                                تغيير
+                                <div className="flex items-center gap-3">
+                                  <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 group-hover:border-indigo-200 group-hover:text-indigo-600 text-slate-500 flex items-center justify-center transition-colors">
+                                    <Package className="w-4 h-4" />
+                                  </div>
+                                  <div className="text-right">
+                                    <p className="text-sm font-bold text-slate-800 group-hover:text-indigo-700 transition-colors">
+                                      اختيار إطار من المخزن
+                                    </p>
+                                    <p className="text-[11px] text-slate-500">
+                                      افتح قائمة المخزن للبحث واختيار الإطار المناسب
+                                    </p>
+                                  </div>
+                                </div>
+                                <span className="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold tabular-nums shrink-0">
+                                  المتوفر: {stockTires.length}
+                                </span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleSelectStockTire('')}
-                                className="p-2 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 rounded-xl transition-colors"
-                                title="إلغاء اختيار إطار المخزن"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
-                            </div>
+                            )}
                           </div>
-                        ) : (
+                        );
+                      })()}
+
+                      <div className="col-span-2">
+                        <label className="block text-sm font-bold text-slate-700 mb-2">رقم التسلسل (Serial Number)</label>
+                        <div className="flex gap-2">
+                          <input 
+                            required
+                            value={serialNumber}
+                            onChange={(e) => setSerialNumber(e.target.value)}
+                            className="flex-1 px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all font-mono"
+                            placeholder="مثال: DOT 12345678"
+                          />
                           <button
                             type="button"
-                            onClick={() => setIsStockPickerOpen(true)}
-                            className="w-full px-4 py-3.5 bg-slate-50 hover:bg-indigo-50/70 border-2 border-dashed border-slate-300 hover:border-indigo-400 rounded-2xl transition-all flex items-center justify-between gap-3 group"
+                            onClick={() => setIsBarcodeScannerOpen(true)}
+                            className="px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                            title="مسح الرقم التسلسلي بالباركود"
                           >
-                            <div className="flex items-center gap-3">
-                              <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 group-hover:border-indigo-200 group-hover:text-indigo-600 text-slate-500 flex items-center justify-center transition-colors">
-                                <Package className="w-4 h-4" />
-                              </div>
-                              <div className="text-right">
-                                <p className="text-sm font-bold text-slate-800 group-hover:text-indigo-700 transition-colors">
-                                  اختيار إطار من المخزن
-                                </p>
-                                <p className="text-[11px] text-slate-500">
-                                  افتح قائمة المخزن للبحث واختيار الإطار المناسب
-                                </p>
-                              </div>
-                            </div>
-                            <span className="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold tabular-nums shrink-0">
-                              المتوفر: {stockTires.length}
-                            </span>
+                            <ScanBarcode className="w-4 h-4" />
+                            <span>مسح</span>
                           </button>
-                        )}
+                        </div>
                       </div>
-                    );
-                  })()}
-
-                  <div className="col-span-2">
-                    <label className="block text-sm font-bold text-slate-700 mb-2">رقم التسلسل (Serial Number)</label>
-                    <div className="flex gap-2">
-                      <input 
-                        required
-                        value={serialNumber}
-                        onChange={(e) => setSerialNumber(e.target.value)}
-                        className="flex-1 px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all font-mono"
-                        placeholder="مثال: DOT 12345678"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setIsBarcodeScannerOpen(true)}
-                        className="px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                        title="مسح الرقم التسلسلي بالباركود"
-                      >
-                        <ScanBarcode className="w-4 h-4" />
-                        <span>مسح</span>
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-bold text-slate-700 mb-2">الماركة (Brand)</label>
-                    <input 
-                      required
-                      value={brand}
-                      onChange={(e) => setBrand(e.target.value)}
-                      className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all"
-                      placeholder="Michelin, Bridgestone..."
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-bold text-slate-700 mb-2">المقاس (Size)</label>
-                    <input 
-                      required
-                      value={size}
-                      onChange={(e) => setSize(e.target.value)}
-                      className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all"
-                      placeholder="315/80 R22.5"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-sm font-bold text-slate-700 mb-2">حالة العجلة</label>
-                    <div className="grid grid-cols-4 gap-2">
-                      {TIRE_CONDITION_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => setTireCondition(opt.value)}
-                          className={cn(
-                            "py-2.5 px-2 rounded-xl text-xs font-bold border-2 transition-all",
-                            tireCondition === opt.value
-                              ? `${opt.badgeClass} shadow-sm`
-                              : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-white"
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 mb-2">الماركة (Brand)</label>
+                        <input 
+                          required
+                          value={brand}
+                          onChange={(e) => setBrand(e.target.value)}
+                          className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all"
+                          placeholder="Michelin, Bridgestone..."
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 mb-2">المقاس (Size)</label>
+                        <input 
+                          required
+                          value={size}
+                          onChange={(e) => setSize(e.target.value)}
+                          className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all"
+                          placeholder="315/80 R22.5"
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-sm font-bold text-slate-700 mb-2">حالة العجلة</label>
+                        <div className="grid grid-cols-4 gap-2">
+                          {TIRE_CONDITION_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => setTireCondition(opt.value)}
+                              className={cn(
+                                "py-2.5 px-2 rounded-xl text-xs font-bold border-2 transition-all",
+                                tireCondition === opt.value
+                                  ? `${opt.badgeClass} shadow-sm`
+                                  : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-white"
+                              )}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex gap-4 pt-4">
                   <button 
                     type="submit"
-                    disabled={!isTech || isSubmitting}
+                    disabled={
+                      !isTech ||
+                      isSubmitting ||
+                      (Boolean(activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode === 'same_vehicle') &&
+                        targetSameVehiclePos === null) ||
+                      (Boolean(activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode === 'other_vehicle') &&
+                        (!selectedOtherVehicleId || !selectedOtherTireId))
+                    }
                     className={cn(
                       "flex-1 text-white font-bold py-4 rounded-2xl transition-all shadow-lg flex items-center justify-center gap-2 disabled:opacity-50",
                       activeTire && (preselectedTire || tireModalMode === 'replace')
-                        ? "bg-amber-600 hover:bg-amber-700 shadow-amber-100"
+                        ? replaceSubMode === 'other_vehicle' && !preselectedTire
+                          ? "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-100"
+                          : "bg-amber-600 hover:bg-amber-700 shadow-amber-100"
                         : "bg-indigo-600 hover:bg-indigo-700 shadow-indigo-100"
                     )}
                   >
                     {isSubmitting ? (
                       <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                     ) : activeTire && (preselectedTire || tireModalMode === 'replace') ? (
-                      <>
-                        <RefreshCw className="w-5 h-5" />
-                        <span>تدوير واستبدال العجلة</span>
-                      </>
+                      !preselectedTire && replaceSubMode === 'same_vehicle' ? (
+                        <>
+                          <ArrowLeftRight className="w-5 h-5" />
+                          <span>
+                            {targetSameVehiclePos !== null && tires[targetSameVehiclePos]
+                              ? 'تبادل موضعي العجلتين'
+                              : targetSameVehiclePos !== null
+                              ? `نقل العجلة إلى موضع ${targetSameVehiclePos + 1}`
+                              : 'تغيير موضع العجلة'}
+                          </span>
+                        </>
+                      ) : !preselectedTire && replaceSubMode === 'other_vehicle' ? (
+                        <>
+                          <ArrowLeftRight className="w-5 h-5" />
+                          <span>تبادل العجلتين بين المركبتين</span>
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="w-5 h-5" />
+                          <span>تدوير واستبدال العجلة</span>
+                        </>
+                      )
                     ) : (
                       <>
                         <Save className="w-5 h-5" />
