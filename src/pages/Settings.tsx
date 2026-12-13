@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Settings as SettingsIcon, User, Lock, Save, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Settings as SettingsIcon, User, Lock, Save, AlertCircle, CheckCircle2, Smartphone, Monitor, MonitorSmartphone } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useViewMode, ViewModePreference } from '../contexts/ViewModeContext';
 import { db } from '../lib/dbClient';
 import BackupRestoreSection from '../components/BackupRestoreSection';
 
 export default function Settings() {
   const { profile, user, isAdmin, refreshProfile } = useAuth();
+  const { preference, setPreference, isMobileMode } = useViewMode();
   const [name, setName] = useState(profile?.name || '');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -204,6 +206,81 @@ export default function Settings() {
           </form>
         </motion.div>
       </div>
+
+      {/* Display Mode (Mobile / Desktop) Settings Card */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="bg-white p-6 md:p-8 rounded-[2.5rem] shadow-sm border border-slate-100"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <Smartphone className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-slate-800">وضع العرض (الهاتف / الحاسوب)</h2>
+              <p className="text-xs text-slate-500">
+                اختر تخطيط الواجهة المناسب لجهازك، ويُحفظ هذا الخيار تلقائياً على هذا الجهاز
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-slate-500">
+            الوضع النشط حالياً: <strong className="text-indigo-700">{isMobileMode ? 'وضع الهاتف' : 'وضع الحاسوب'}</strong>
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {(
+            [
+              {
+                value: 'auto' as ViewModePreference,
+                title: 'تلقائي حسب الشاشة',
+                desc: 'يُفعّل وضع الهاتف تلقائياً على الشاشات الصغيرة ووضع الحاسوب على الشاشات الكبيرة',
+                icon: MonitorSmartphone,
+              },
+              {
+                value: 'mobile' as ViewModePreference,
+                title: 'وضع الهاتف',
+                desc: 'واجهة لمسية مدمجة مع شريط تنقل سفلي وقائمة سريعة مناسبة للاستخدام بيد واحدة',
+                icon: Smartphone,
+              },
+              {
+                value: 'desktop' as ViewModePreference,
+                title: 'وضع الحاسوب',
+                desc: 'عرض كامل مع القائمة الجانبية الثابتة والجداول الموسّعة',
+                icon: Monitor,
+              },
+            ] as const
+          ).map((option) => {
+            const selected = preference === option.value;
+            const Icon = option.icon;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setPreference(option.value)}
+                className={`text-right p-4 rounded-2xl border-2 transition-all min-h-[44px] flex flex-col gap-2 ${
+                  selected
+                    ? 'border-indigo-600 bg-indigo-50/70 text-slate-900 shadow-sm'
+                    : 'border-slate-200 bg-slate-50/50 text-slate-700 hover:border-slate-300 hover:bg-white'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-sm flex items-center gap-2">
+                    <Icon className={`w-4 h-4 shrink-0 ${selected ? 'text-indigo-600' : 'text-slate-500'}`} />
+                    <span>{option.title}</span>
+                  </span>
+                  {selected && (
+                    <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 leading-relaxed">{option.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+      </motion.div>
 
       {isAdmin && <BackupRestoreSection />}
     </div>

@@ -14,7 +14,13 @@ import {
   getActiveDbName,
   getDb,
 } from './src/db/index.ts';
-import { getLayoutTireCount, VEHICLE_LAYOUTS } from './src/constants/vehicleLayouts.ts';
+import {
+  formatTirePosition,
+  getLayoutTireCount,
+  isSparePosition,
+  isValidVehiclePosition,
+  VEHICLE_LAYOUTS,
+} from './src/constants/vehicleLayouts.ts';
 import {
   drivers,
   logs,
@@ -1615,12 +1621,7 @@ app.post('/api/tires/rotate-position', requireAuth, async (req: AuthRequest, res
 
     if (mode === 'same_vehicle') {
       const parsedTargetPos = Number(targetPosition);
-      const slotCount = getLayoutTireCount(sourceVehicle.layoutType);
-      if (
-        !Number.isInteger(parsedTargetPos) ||
-        parsedTargetPos < 0 ||
-        parsedTargetPos >= slotCount
-      ) {
+      if (!isValidVehiclePosition(sourceVehicle.layoutType, parsedTargetPos)) {
         return res.status(400).json({
           data: null,
           error: 'الموضع الجديد المختار غير صالح لهذه المركبة',
@@ -1647,6 +1648,8 @@ app.post('/api/tires/rotate-position', requireAuth, async (req: AuthRequest, res
         .limit(1);
 
       const sourceDriver = await resolveDriverInfo(sourceVehicle.driverId);
+      const sourcePosLabel = formatTirePosition(sourcePos);
+      const targetPosLabel = formatTirePosition(parsedTargetPos);
 
       const txResult = await db.transaction(async (tx) => {
         await tx
@@ -1674,9 +1677,7 @@ app.post('/api/tires/rotate-position', requireAuth, async (req: AuthRequest, res
               driverId: sourceDriver.driverId,
               driverName: sourceDriver.driverName,
               timestamp: eventDate,
-              notes: `تبادل مواضع على نفس المركبة: نقل الإطار #${sourceTire.serialNumber} من الموضع ${
-                sourcePos + 1
-              } إلى الموضع ${parsedTargetPos + 1} (مقابل الإطار #${occupantTire.serialNumber})${noteSuffix}`,
+              notes: `تبادل مواضع على نفس المركبة: نقل الإطار #${sourceTire.serialNumber} من ${sourcePosLabel} إلى ${targetPosLabel} (مقابل الإطار #${occupantTire.serialNumber})${noteSuffix}`,
               createdAt: now,
             },
             {
@@ -1691,9 +1692,7 @@ app.post('/api/tires/rotate-position', requireAuth, async (req: AuthRequest, res
               driverId: sourceDriver.driverId,
               driverName: sourceDriver.driverName,
               timestamp: eventDate,
-              notes: `تبادل مواضع على نفس المركبة: نقل الإطار #${occupantTire.serialNumber} من الموضع ${
-                parsedTargetPos + 1
-              } إلى الموضع ${sourcePos + 1} (مقابل الإطار #${sourceTire.serialNumber})${noteSuffix}`,
+              notes: `تبادل مواضع على نفس المركبة: نقل الإطار #${occupantTire.serialNumber} من ${targetPosLabel} إلى ${sourcePosLabel} (مقابل الإطار #${sourceTire.serialNumber})${noteSuffix}`,
               createdAt: now,
             },
           ]);
@@ -1714,9 +1713,7 @@ app.post('/api/tires/rotate-position', requireAuth, async (req: AuthRequest, res
           driverId: sourceDriver.driverId,
           driverName: sourceDriver.driverName,
           timestamp: eventDate,
-          notes: `تغيير موضع الإطار #${sourceTire.serialNumber} من الموضع ${
-            sourcePos + 1
-          } إلى الموضع ${parsedTargetPos + 1}${noteSuffix}`,
+          notes: `تغيير موضع الإطار #${sourceTire.serialNumber} من ${sourcePosLabel} إلى ${targetPosLabel}${noteSuffix}`,
           createdAt: now,
         });
 
@@ -1826,7 +1823,7 @@ app.post('/api/tires/rotate-position', requireAuth, async (req: AuthRequest, res
           timestamp: eventDate,
           notes: `تبديل بين مركبتين: تركيب الإطار #${targetTire.serialNumber} (قادم من ${
             targetVehicle.plateNumber
-          } - موضع ${targetPos + 1}) بدل الإطار #${sourceTire.serialNumber}${noteSuffix}`,
+          } - ${formatTirePosition(targetPos, { short: true })}) بدل الإطار #${sourceTire.serialNumber}${noteSuffix}`,
           createdAt: now,
         },
         {
@@ -1843,7 +1840,7 @@ app.post('/api/tires/rotate-position', requireAuth, async (req: AuthRequest, res
           timestamp: eventDate,
           notes: `تبديل بين مركبتين: تركيب الإطار #${sourceTire.serialNumber} (قادم من ${
             sourceVehicle.plateNumber
-          } - موضع ${sourcePos + 1}) بدل الإطار #${targetTire.serialNumber}${noteSuffix}`,
+          } - ${formatTirePosition(sourcePos, { short: true })}) بدل الإطار #${targetTire.serialNumber}${noteSuffix}`,
           createdAt: now,
         },
       ]);
@@ -1866,6 +1863,158 @@ app.post('/api/tires/rotate-position', requireAuth, async (req: AuthRequest, res
     return res.status(500).json({
       data: null,
       error: 'حدث خطأ أثناء تنفيذ عملية تدوير أو تبديل العجلة',
+    });
+  }
+});
+
+// ==========================================
+// ADMIN ONLY: SCRAP MOUNTED TIRE & LEAVE POSITION EMPTY
+// ==========================================
+app.post('/api/tires/:id/scrap', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || req.dbUser.role !== 'admin') {
+      return res.status(403).json({
+        data: null,
+        error: 'فقط المسؤول يمكنه إتلاف العجلة وترك الموضع فارغاً',
+      });
+    }
+
+    const tireId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!tireId) {
+      return res.status(400).json({ data: null, error: 'معرف العجلة مطلوب' });
+    }
+
+    const { scrapReason, scrapImageUrl, techId, timestamp } = req.body || {};
+
+    const cleanReason =
+      typeof scrapReason === 'string' && scrapReason.trim()
+        ? scrapReason.trim().slice(0, 500)
+        : '';
+
+    const imageValidation = validateUploadUrl(scrapImageUrl, 'scrap');
+    if (!imageValidation.valid) {
+      return res.status(400).json({
+        data: null,
+        error: 'رابط صورة العجلة التالفة غير صالح',
+      });
+    }
+
+    const eventDate = timestamp ? new Date(String(timestamp)) : new Date();
+    if (Number.isNaN(eventDate.getTime())) {
+      return res.status(400).json({ data: null, error: 'تاريخ الإتلاف غير صالح' });
+    }
+
+    const db = getDb();
+
+    let resolvedTechId = req.dbUser.uid;
+    let resolvedTechName = req.dbUser.name || req.dbUser.email || 'مسؤول';
+    if (typeof techId === 'string' && techId.trim() && techId.trim() !== req.dbUser.uid) {
+      const [foundTech] = await db
+        .select({ uid: users.uid, name: users.name, email: users.email })
+        .from(users)
+        .where(eq(users.uid, techId.trim()))
+        .limit(1);
+      if (foundTech) {
+        resolvedTechId = foundTech.uid;
+        resolvedTechName = foundTech.name || foundTech.email;
+      }
+    }
+
+    const [tire] = await db.select().from(tires).where(eq(tires.id, tireId)).limit(1);
+    if (!tire) {
+      return res.status(404).json({ data: null, error: 'الإطار غير موجود' });
+    }
+
+    if (tire.status !== 'mounted' || !tire.currentVehicleId) {
+      return res.status(400).json({
+        data: null,
+        error: 'العجلة المحددة غير مركبة حالياً على أي مركبة',
+      });
+    }
+
+    const vehicleId = tire.currentVehicleId;
+    const positionIndex = tire.currentPosition ?? 0;
+
+    const [vehicle] = await db
+      .select()
+      .from(vehicles)
+      .where(eq(vehicles.id, vehicleId))
+      .limit(1);
+
+    let driverId: string | null = null;
+    let driverName: string | null = null;
+    if (vehicle?.driverId) {
+      const [dr] = await db
+        .select({ id: drivers.id, name: drivers.name })
+        .from(drivers)
+        .where(eq(drivers.id, vehicle.driverId))
+        .limit(1);
+      if (dr) {
+        driverId = dr.id;
+        driverName = dr.name;
+      }
+    }
+
+    const posLabel = formatTirePosition(positionIndex);
+    const storedScrapReason = cleanReason || `إتلاف مباشر وترك ${posLabel} فارغاً`;
+    const logNotes = cleanReason
+      ? `إتلاف العجلة وترك ${posLabel} فارغاً — ${cleanReason}`
+      : `إتلاف العجلة وترك ${posLabel} فارغاً دون تركيب عجلة بديلة`;
+
+    const now = new Date();
+
+    const result = await db.transaction(async (tx) => {
+      const [updatedTire] = await tx
+        .update(tires)
+        .set({
+          status: 'scrap',
+          condition: 'damaged',
+          currentVehicleId: null,
+          currentPosition: null,
+          scrapReason: storedScrapReason,
+          scrappedAt: eventDate,
+          scrapImageUrl: imageValidation.url,
+        })
+        .where(eq(tires.id, tire.id))
+        .returning();
+
+      const [scrapLog] = await tx
+        .insert(logs)
+        .values({
+          id: crypto.randomUUID(),
+          vehicleId,
+          positionIndex,
+          tireId: tire.id,
+          tireSerialNumber: tire.serialNumber,
+          action: 'scrap',
+          techId: resolvedTechId,
+          techName: resolvedTechName,
+          driverId,
+          driverName,
+          timestamp: eventDate,
+          notes: logNotes,
+          createdAt: now,
+        })
+        .returning();
+
+      return { updatedTire, scrapLog };
+    });
+
+    dbEventEmitter.emit('db_changes', { table: 'tires', event: 'UPDATE' });
+    dbEventEmitter.emit('db_changes', { table: 'logs', event: 'INSERT' });
+
+    return res.json({
+      data: {
+        tire: result.updatedTire,
+        log: result.scrapLog,
+      },
+      error: null,
+    });
+  } catch (error: any) {
+    console.error('Failed to scrap mounted tire:', error);
+    return res.status(500).json({
+      data: null,
+      error: 'حدث خطأ أثناء إتلاف العجلة',
     });
   }
 });
@@ -2203,7 +2352,11 @@ app.post('/api/db/query', requireAuth, async (req: AuthRequest, res) => {
             .where(and(eq(tires.currentVehicleId, idFilter.value), eq(tires.status, 'mounted')));
 
           const outOfBounds = mountedOnVehicle.some(
-            (t) => t.currentPosition !== null && t.currentPosition !== undefined && t.currentPosition >= newSlotCount
+            (t) =>
+              t.currentPosition !== null &&
+              t.currentPosition !== undefined &&
+              !isSparePosition(t.currentPosition) &&
+              t.currentPosition >= newSlotCount
           );
           if (outOfBounds) {
             return res.status(400).json({

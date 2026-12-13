@@ -283,7 +283,7 @@ export default function Inventory() {
 
   return (
     <div className="space-y-8">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold text-slate-900 mb-1">المخزن</h1>
           <p className="text-slate-500 text-sm">إدارة مخزون العجلات الجديدة والمستخدمة</p>

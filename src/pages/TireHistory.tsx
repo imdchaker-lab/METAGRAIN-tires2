@@ -4,6 +4,7 @@ import { db } from '../lib/dbClient';
 import { Tire, TireCondition, TireLog, Vehicle } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
+import { formatTirePosition } from '../constants/vehicleLayouts';
 import { History, ArrowRight, Truck, Calendar, User, Disc, ChevronLeft, Search, Eye, Pencil } from 'lucide-react';
 import { motion } from 'motion/react';
 import { format } from 'date-fns';
@@ -264,9 +265,9 @@ export default function TireHistory() {
                             currentTimestamp: ts || null,
                             positionLabel:
                               latestInstallLog
-                                ? `موضع ${(latestInstallLog.positionIndex ?? 0) + 1}`
+                                ? formatTirePosition(latestInstallLog.positionIndex, { short: true })
                                 : tire.currentPosition !== null && tire.currentPosition !== undefined
-                                ? `موضع ${tire.currentPosition + 1}`
+                                ? formatTirePosition(tire.currentPosition, { short: true })
                                 : undefined,
                           })
                         }
@@ -355,7 +356,7 @@ export default function TireHistory() {
                                     tireSerialNumber: tire.serialNumber,
                                     logId: log.id,
                                     currentTimestamp: log.timestamp,
-                                    positionLabel: `موضع ${(log.positionIndex ?? 0) + 1}`,
+                                    positionLabel: formatTirePosition(log.positionIndex, { short: true }),
                                     actionLabel: log.action === 'rotate' ? 'تدوير / استبدال' : 'تركيب',
                                   })
                                 }
@@ -397,7 +398,7 @@ export default function TireHistory() {
                                 <>
                                   <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">المركبة والموضع</p>
                                   <p className="font-bold text-slate-900">{vehicles[log.vehicleId]?.plateNumber || 'مركبة غير متوفرة'}</p>
-                                  <p className="text-xs text-slate-500 font-medium">الموضع: {(log.positionIndex ?? 0) + 1}</p>
+                                  <p className="text-xs text-slate-500 font-medium">{formatTirePosition(log.positionIndex)}</p>
                                 </>
                               )}
                             </div>

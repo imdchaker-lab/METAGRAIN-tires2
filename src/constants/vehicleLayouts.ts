@@ -1,16 +1,38 @@
 import { VehicleLayout, VehicleLayoutId, VehicleType } from '../types';
 
+export type VehicleCategoryGroup = 'vehicle' | 'trailer';
+
 export interface VehicleTypeMeta {
   value: VehicleType;
+  group: VehicleCategoryGroup;
   label: string;
   shortLabel: string;
   badgeClass: string;
   defaultLayout: VehicleLayoutId;
 }
 
+export const VEHICLE_TYPE_GROUPS: Array<{
+  id: VehicleCategoryGroup;
+  label: string;
+  shortLabel: string;
+}> = [
+  {
+    id: 'vehicle',
+    label: 'المركبات (رؤوس تريلا، شاحنات، حافلات، سيارات ومعدات)',
+    shortLabel: 'المركبات',
+  },
+  {
+    id: 'trailer',
+    label: 'المقطورات (أنصاف مقطورات، صهريجية، كاملة ولوابد)',
+    shortLabel: 'المقطورات',
+  },
+];
+
 export const VEHICLE_TYPE_OPTIONS: VehicleTypeMeta[] = [
+  // ── المركبات (Vehicles) ───────────────────────────────────────────
   {
     value: 'tractor',
+    group: 'vehicle',
     label: 'رأس تريلا / جرار طرقي (Tractor)',
     shortLabel: 'رأس تريلا',
     badgeClass: 'bg-indigo-100 text-indigo-700',
@@ -18,41 +40,15 @@ export const VEHICLE_TYPE_OPTIONS: VehicleTypeMeta[] = [
   },
   {
     value: 'truck',
+    group: 'vehicle',
     label: 'شاحنة / دينّا / قلاب / صهريج (Truck)',
     shortLabel: 'شاحنة',
     badgeClass: 'bg-blue-100 text-blue-700',
     defaultLayout: 'truck_4x2',
   },
   {
-    value: 'trailer',
-    label: 'نصف مقطورة / سطحة / براد (Semi-Trailer)',
-    shortLabel: 'نصف مقطورة',
-    badgeClass: 'bg-emerald-100 text-emerald-700',
-    defaultLayout: 'trailer_3axle',
-  },
-  {
-    value: 'tanker_trailer',
-    label: 'نصف مقطورة صهريجية (Tanker Semi-Trailer)',
-    shortLabel: 'نصف مقطورة صهريجية',
-    badgeClass: 'bg-cyan-100 text-cyan-800',
-    defaultLayout: 'tanker_trailer_3axle',
-  },
-  {
-    value: 'full_trailer',
-    label: 'مقطورة كاملة / تريلا جر (Full Trailer)',
-    shortLabel: 'مقطورة كاملة',
-    badgeClass: 'bg-teal-100 text-teal-700',
-    defaultLayout: 'full_trailer_2axle_dual',
-  },
-  {
-    value: 'lowbed',
-    label: 'لوابد / مقطورة نقل ثقيل (Lowbed)',
-    shortLabel: 'لوابد',
-    badgeClass: 'bg-amber-100 text-amber-800',
-    defaultLayout: 'lowbed_3axle_dual',
-  },
-  {
     value: 'bus',
+    group: 'vehicle',
     label: 'حافلة / باص نقل (Bus / Coach)',
     shortLabel: 'حافلة / باص',
     badgeClass: 'bg-violet-100 text-violet-700',
@@ -60,6 +56,7 @@ export const VEHICLE_TYPE_OPTIONS: VehicleTypeMeta[] = [
   },
   {
     value: 'van',
+    group: 'vehicle',
     label: 'فان / بيك أب / نقل خفيف (Van / Pickup)',
     shortLabel: 'فان / بيك أب',
     badgeClass: 'bg-sky-100 text-sky-700',
@@ -67,6 +64,7 @@ export const VEHICLE_TYPE_OPTIONS: VehicleTypeMeta[] = [
   },
   {
     value: 'car',
+    group: 'vehicle',
     label: 'سيارة / مركبة خفيفة (Car / SUV)',
     shortLabel: 'سيارة خفيفة',
     badgeClass: 'bg-slate-100 text-slate-700',
@@ -74,12 +72,50 @@ export const VEHICLE_TYPE_OPTIONS: VehicleTypeMeta[] = [
   },
   {
     value: 'equipment',
+    group: 'vehicle',
     label: 'معدات ثقيلة وآليات (شيول / كرين / فوركلفت)',
     shortLabel: 'معدة ثقيلة',
     badgeClass: 'bg-orange-100 text-orange-800',
     defaultLayout: 'equipment_loader_4x4',
   },
+  // ── المقطورات (Trailers) ──────────────────────────────────────────
+  {
+    value: 'trailer',
+    group: 'trailer',
+    label: 'نصف مقطورة / سطحة / براد (Semi-Trailer)',
+    shortLabel: 'نصف مقطورة',
+    badgeClass: 'bg-emerald-100 text-emerald-700',
+    defaultLayout: 'trailer_3axle',
+  },
+  {
+    value: 'tanker_trailer',
+    group: 'trailer',
+    label: 'نصف مقطورة صهريجية (Tanker Semi-Trailer)',
+    shortLabel: 'نصف مقطورة صهريجية',
+    badgeClass: 'bg-cyan-100 text-cyan-800',
+    defaultLayout: 'tanker_trailer_3axle',
+  },
+  {
+    value: 'full_trailer',
+    group: 'trailer',
+    label: 'مقطورة كاملة / تريلا جر (Full Trailer)',
+    shortLabel: 'مقطورة كاملة',
+    badgeClass: 'bg-teal-100 text-teal-700',
+    defaultLayout: 'full_trailer_2axle_dual',
+  },
+  {
+    value: 'lowbed',
+    group: 'trailer',
+    label: 'لوابد / مقطورة نقل ثقيل (Lowbed)',
+    shortLabel: 'لوابد',
+    badgeClass: 'bg-amber-100 text-amber-800',
+    defaultLayout: 'lowbed_3axle_dual',
+  },
 ];
+
+export function getVehicleTypesByGroup(group: VehicleCategoryGroup): VehicleTypeMeta[] {
+  return VEHICLE_TYPE_OPTIONS.filter((opt) => opt.group === group);
+}
 
 export function getVehicleTypeMeta(type?: string | null): VehicleTypeMeta {
   return (
@@ -793,4 +829,53 @@ export function getLayoutTireCount(layoutId?: string | null): number {
   const layout = VEHICLE_LAYOUTS[layoutId];
   if (!layout) return 0;
   return layout.axles.reduce((sum, axle) => sum + axle.tireCount, 0);
+}
+
+/**
+ * Dedicated position indices for vehicle spare tires (100 = Spare 1, 101 = Spare 2, ...).
+ * Keeping spare indices at >= 100 guarantees zero collisions with any axle layout
+ * even if a vehicle's layout is later changed.
+ */
+export const SPARE_POSITION_BASE = 100;
+export const DEFAULT_SPARE_COUNT = 2;
+export const MAX_SPARE_COUNT = 4;
+
+export function isSparePosition(pos?: number | null): boolean {
+  return (
+    typeof pos === 'number' &&
+    Number.isInteger(pos) &&
+    pos >= SPARE_POSITION_BASE &&
+    pos < SPARE_POSITION_BASE + MAX_SPARE_COUNT
+  );
+}
+
+export function getSpareSlotNumber(pos: number): number {
+  return pos - SPARE_POSITION_BASE + 1;
+}
+
+export function getSparePositionIndices(count = DEFAULT_SPARE_COUNT): number[] {
+  const safeCount = Math.max(1, Math.min(MAX_SPARE_COUNT, count));
+  return Array.from({ length: safeCount }, (_, i) => SPARE_POSITION_BASE + i);
+}
+
+export function isValidVehiclePosition(
+  layoutId: string | null | undefined,
+  pos: number
+): boolean {
+  if (!Number.isInteger(pos)) return false;
+  if (isSparePosition(pos)) return true;
+  const axleSlots = getLayoutTireCount(layoutId);
+  return pos >= 0 && pos < axleSlots;
+}
+
+export function formatTirePosition(
+  pos?: number | null,
+  options?: { short?: boolean }
+): string {
+  if (pos === null || pos === undefined || !Number.isFinite(pos)) return '-';
+  if (isSparePosition(pos)) {
+    const spareNo = getSpareSlotNumber(pos);
+    return options?.short ? `احتياطي ${spareNo}` : `العجلة الاحتياطية ${spareNo}`;
+  }
+  return options?.short ? `موضع ${pos + 1}` : `الموضع ${pos + 1}`;
 }

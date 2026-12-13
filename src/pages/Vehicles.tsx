@@ -9,11 +9,13 @@ import {
   VEHICLE_TYPE_OPTIONS,
   getVehicleTypeMeta,
   getLayoutTireCount,
+  isSparePosition,
 } from '../constants/vehicleLayouts';
 import VehicleFormModal, { VehicleFormValues } from '../components/VehicleFormModal';
 
 interface MountedTireSummary {
   count: number;
+  spareCount: number;
   minRequiredSlots: number;
 }
 
@@ -78,9 +80,11 @@ export default function Vehicles() {
               : t.current_position !== undefined && t.current_position !== null
               ? Number(t.current_position)
               : -1;
-          const current = summary[vId] || { count: 0, minRequiredSlots: 0 };
+          const current = summary[vId] || { count: 0, spareCount: 0, minRequiredSlots: 0 };
           current.count += 1;
-          if (Number.isFinite(pos) && pos >= 0) {
+          if (isSparePosition(pos)) {
+            current.spareCount += 1;
+          } else if (Number.isFinite(pos) && pos >= 0) {
             current.minRequiredSlots = Math.max(current.minRequiredSlots, pos + 1);
           }
           summary[vId] = current;
@@ -201,6 +205,7 @@ export default function Vehicles() {
             brand: values.brand,
             type: values.type,
             layoutType: values.layoutType,
+            driverId: values.driverId ?? null,
             created_at: new Date().toISOString(),
           },
         ]);
@@ -344,6 +349,9 @@ export default function Vehicles() {
           {filteredVehicles.map((vehicle) => {
             const typeMeta = getVehicleTypeMeta(vehicle.type);
             const totalTires = getLayoutTireCount(vehicle.layoutType);
+            const assignedDriver = vehicle.driverId
+              ? drivers.find((d) => d.id === vehicle.driverId)
+              : null;
             return (
               <div
                 key={vehicle.id}
@@ -388,14 +396,22 @@ export default function Vehicles() {
                       {vehicle.brand}
                     </p>
                   )}
-                  <p className="text-slate-500 text-sm mb-6">
+                  <p className="text-slate-500 text-sm mb-3">
                     {VEHICLE_LAYOUTS[vehicle.layoutType]?.name || vehicle.layoutType}
                   </p>
+                  {assignedDriver && (
+                    <p className="text-xs font-semibold text-slate-600 mb-4 truncate">
+                      السائق: {assignedDriver.name}
+                    </p>
+                  )}
                 </Link>
 
                 <div className="flex items-center justify-between pt-4 border-t border-slate-100">
                   <span className="text-xs font-bold text-slate-400 tabular-nums">
                     {totalTires > 0 ? `${totalTires} عجلة` : '-'}
+                    {(mountedSummaryByVehicle[vehicle.id]?.spareCount || 0) > 0
+                      ? ` · ${mountedSummaryByVehicle[vehicle.id].spareCount} احتياطي`
+                      : ''}
                   </span>
                   <Link
                     to={`/vehicle/${vehicle.id}`}
@@ -415,7 +431,7 @@ export default function Vehicles() {
         isOpen={isModalOpen}
         mode={editingVehicle ? 'edit' : 'add'}
         initialVehicle={editingVehicle}
-        drivers={editingVehicle ? drivers : undefined}
+        drivers={drivers}
         mountedTireCount={editingSummary?.count || 0}
         minRequiredSlots={editingSummary?.minRequiredSlots || 0}
         isSubmitting={isSubmitting}

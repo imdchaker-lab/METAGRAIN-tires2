@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { AlertTriangle, Pencil, Plus, Truck, User, X } from 'lucide-react';
+import { AlertTriangle, Container, Pencil, Plus, Truck, User, X } from 'lucide-react';
 import { Driver, Vehicle, VehicleLayoutId, VehicleType } from '../types';
 import {
   VEHICLE_LAYOUTS,
-  VEHICLE_TYPE_OPTIONS,
+  VEHICLE_TYPE_GROUPS,
+  VehicleCategoryGroup,
   getVehicleTypeMeta,
+  getVehicleTypesByGroup,
   getLayoutsForType,
   getLayoutTireCount,
 } from '../constants/vehicleLayouts';
@@ -56,6 +58,7 @@ export default function VehicleFormModal({
   const [plateNumber, setPlateNumber] = useState('');
   const [brand, setBrand] = useState('');
   const [customBrand, setCustomBrand] = useState('');
+  const [categoryGroup, setCategoryGroup] = useState<VehicleCategoryGroup>('vehicle');
   const [type, setType] = useState<VehicleType>('tractor');
   const [layoutType, setLayoutType] = useState<VehicleLayoutId>('tractor_4x2');
   const [driverId, setDriverId] = useState<string>('');
@@ -80,18 +83,36 @@ export default function VehicleFormModal({
         setBrand(CUSTOM_BRAND_VALUE);
         setCustomBrand(existingBrand);
       }
-      setType(initialVehicle.type || 'tractor');
-      setLayoutType(initialVehicle.layoutType || getVehicleTypeMeta(initialVehicle.type || 'tractor').defaultLayout);
+      const existingType = initialVehicle.type || 'tractor';
+      const existingMeta = getVehicleTypeMeta(existingType);
+      setCategoryGroup(existingMeta.group);
+      setType(existingType);
+      setLayoutType(initialVehicle.layoutType || existingMeta.defaultLayout);
       setDriverId(initialVehicle.driverId || '');
     } else {
       setPlateNumber('');
       setBrand('');
       setCustomBrand('');
+      setCategoryGroup('vehicle');
       setType('tractor');
       setLayoutType('tractor_4x2');
       setDriverId('');
     }
   }, [isOpen, mode, initialVehicle]);
+
+  const groupTypeOptions = getVehicleTypesByGroup(categoryGroup);
+
+  const handleSelectCategoryGroup = (nextGroup: VehicleCategoryGroup) => {
+    setCategoryGroup(nextGroup);
+    const currentMeta = getVehicleTypeMeta(type);
+    if (currentMeta.group !== nextGroup) {
+      const nextOptions = getVehicleTypesByGroup(nextGroup);
+      if (nextOptions.length > 0) {
+        setType(nextOptions[0].value);
+        setLayoutType(nextOptions[0].defaultLayout);
+      }
+    }
+  };
 
   const selectedLayoutSlots = getLayoutTireCount(layoutType);
   const isLayoutTooSmall =
@@ -131,7 +152,7 @@ export default function VehicleFormModal({
       layoutType,
     };
 
-    if (mode === 'edit' && drivers !== undefined) {
+    if (drivers !== undefined) {
       payload.driverId = driverId ? driverId : null;
     }
 
@@ -243,26 +264,75 @@ export default function VehicleFormModal({
                 )}
               </div>
 
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-2">
-                  نوع المركبة / المقطورة
+              <div className="space-y-3">
+                <label className="block text-sm font-bold text-slate-700">
+                  التصنيف والنوع (مركبة أم مقطورة)
                 </label>
-                <select
-                  value={type}
-                  onChange={(e) => {
-                    const newType = e.target.value as VehicleType;
-                    setType(newType);
-                    const meta = getVehicleTypeMeta(newType);
-                    setLayoutType(meta.defaultLayout);
-                  }}
-                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-medium text-slate-800"
-                >
-                  {VEHICLE_TYPE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+
+                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl">
+                  {VEHICLE_TYPE_GROUPS.map((grp) => {
+                    const active = categoryGroup === grp.id;
+                    const count = getVehicleTypesByGroup(grp.id).length;
+                    return (
+                      <button
+                        key={grp.id}
+                        type="button"
+                        onClick={() => handleSelectCategoryGroup(grp.id)}
+                        className={cn(
+                          'py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2',
+                          active
+                            ? grp.id === 'trailer'
+                              ? 'bg-emerald-600 text-white shadow-sm'
+                              : 'bg-indigo-600 text-white shadow-sm'
+                            : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+                        )}
+                      >
+                        {grp.id === 'trailer' ? (
+                          <Container className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <Truck className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>{grp.shortLabel}</span>
+                        <span
+                          className={cn(
+                            'px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums',
+                            active ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600'
+                          )}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1.5">
+                    {categoryGroup === 'trailer' ? 'نوع المقطورة' : 'نوع المركبة'}
+                  </label>
+                  <select
+                    value={type}
+                    onChange={(e) => {
+                      const newType = e.target.value as VehicleType;
+                      const meta = getVehicleTypeMeta(newType);
+                      setCategoryGroup(meta.group);
+                      setType(newType);
+                      setLayoutType(meta.defaultLayout);
+                    }}
+                    className={cn(
+                      'w-full px-4 py-3 bg-slate-50 border rounded-xl focus:ring-2 focus:outline-none transition-all text-sm font-medium text-slate-800',
+                      categoryGroup === 'trailer'
+                        ? 'border-emerald-200 focus:ring-emerald-500'
+                        : 'border-slate-200 focus:ring-indigo-500'
+                    )}
+                  >
+                    {groupTypeOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -284,24 +354,27 @@ export default function VehicleFormModal({
                     const chosenLayout = VEHICLE_LAYOUTS[chosenId];
                     if (chosenLayout && chosenLayout.category !== type) {
                       setType(chosenLayout.category);
+                      setCategoryGroup(getVehicleTypeMeta(chosenLayout.category).group);
                     }
                   }}
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-medium text-slate-800"
                 >
                   {showAllLayouts
-                    ? VEHICLE_TYPE_OPTIONS.map((cat) => {
-                        const catLayouts = getLayoutsForType(cat.value);
-                        if (catLayouts.length === 0) return null;
-                        return (
-                          <optgroup key={cat.value} label={cat.label}>
-                            {catLayouts.map((l) => (
-                              <option key={l.id} value={l.id}>
-                                {l.name}
-                              </option>
-                            ))}
-                          </optgroup>
-                        );
-                      })
+                    ? VEHICLE_TYPE_GROUPS.flatMap((grp) =>
+                        getVehicleTypesByGroup(grp.id).map((cat) => {
+                          const catLayouts = getLayoutsForType(cat.value);
+                          if (catLayouts.length === 0) return null;
+                          return (
+                            <optgroup key={cat.value} label={`${grp.shortLabel} — ${cat.label}`}>
+                              {catLayouts.map((l) => (
+                                <option key={l.id} value={l.id}>
+                                  {l.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          );
+                        })
+                      )
                     : getLayoutsForType(type).map((l) => (
                         <option key={l.id} value={l.id}>
                           {l.name}
@@ -326,7 +399,7 @@ export default function VehicleFormModal({
                 )}
               </div>
 
-              {mode === 'edit' && drivers !== undefined && (
+              {drivers !== undefined && (
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-2">
                     السائق المعين (اختياري)
@@ -347,6 +420,9 @@ export default function VehicleFormModal({
                       ))}
                     </select>
                   </div>
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    يمكن تعيين نفس السائق لأكثر من مركبة أو مقطورة في نفس الوقت
+                  </p>
                 </div>
               )}
 

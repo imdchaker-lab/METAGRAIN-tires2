@@ -25,7 +25,7 @@ import { ar } from 'date-fns/locale';
 import { db } from '../lib/dbClient';
 import { useAuth } from '../contexts/AuthContext';
 import { Driver, Tire, TireCondition, TireLog, Vehicle } from '../types';
-import { VEHICLE_LAYOUTS, VEHICLE_TYPE_OPTIONS } from '../constants/vehicleLayouts';
+import { VEHICLE_LAYOUTS, VEHICLE_TYPE_OPTIONS, formatTirePosition } from '../constants/vehicleLayouts';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
 import {
   PrintableReportPayload,
@@ -693,7 +693,7 @@ export default function Reports() {
             vehicleId: t.currentVehicleId || '',
             vehiclePlate: vehicle?.plateNumber || 'مركبة غير مسجلة',
             vehicleType: vehicle ? VEHICLE_TYPE_LABELS[vehicle.type] || vehicle.type : '-',
-            position: `موقع ${(t.currentPosition ?? 0) + 1}`,
+            position: formatTirePosition(t.currentPosition, { short: true }),
             installType: latestLog?.action === 'rotate' ? 'تدوير / استبدال' : 'تركيب',
             techName: latestLog?.techName || 'غير مسجل',
             driverName,
@@ -730,7 +730,7 @@ export default function Reports() {
             vehicleId: l.vehicleId,
             vehiclePlate: vehicle?.plateNumber || 'مركبة محذوفة',
             vehicleType: vehicle ? VEHICLE_TYPE_LABELS[vehicle.type] || vehicle.type : '-',
-            position: `موقع ${(l.positionIndex ?? 0) + 1}`,
+            position: formatTirePosition(l.positionIndex, { short: true }),
             installType: l.action === 'rotate' ? 'تدوير / استبدال' : 'تركيب جديد',
             techName: l.techName || 'غير مسجل',
             driverName,
@@ -763,7 +763,7 @@ export default function Reports() {
             vehicleId: t.currentVehicleId || '',
             vehiclePlate: vehicle?.plateNumber || 'مركبة غير مسجلة',
             vehicleType: vehicle ? VEHICLE_TYPE_LABELS[vehicle.type] || vehicle.type : '-',
-            position: `موقع ${(t.currentPosition ?? 0) + 1}`,
+            position: formatTirePosition(t.currentPosition, { short: true }),
             installType: 'مركبة بالنظام',
             techName: 'غير مسجل',
             driverName,
@@ -890,7 +890,7 @@ export default function Reports() {
         const location =
           t.status === 'mounted'
             ? plate
-              ? `${plate} (موقع ${(t.currentPosition ?? 0) + 1})`
+              ? `${plate} (${formatTirePosition(t.currentPosition, { short: true })})`
               : 'مركبة غير مسجلة'
             : t.status === 'stock'
             ? 'المخزن الرئيسي'
@@ -953,7 +953,7 @@ export default function Reports() {
         actionLabel: LOG_ACTION_LABELS[l.action] || l.action,
         tireSerial: l.tireSerialNumber || (l.tireId ? l.tireId.slice(0, 8) : '-'),
         vehiclePlate: l.vehicleId ? vehiclesById[l.vehicleId]?.plateNumber || '-' : '-',
-        position: l.vehicleId ? `موقع ${(l.positionIndex ?? 0) + 1}` : '-',
+        position: l.vehicleId ? formatTirePosition(l.positionIndex, { short: true }) : '-',
         techName: l.techName || 'غير مسجل',
         driverName: l.driverName || '-',
         notes: l.notes || '-',
@@ -1405,7 +1405,7 @@ export default function Reports() {
                 actionLabel: LOG_ACTION_LABELS[l.action] || l.action,
                 tireSerial: l.tireSerialNumber || (l.tireId ? l.tireId.slice(0, 8) : '-'),
                 vehiclePlate: targetVehicle?.plateNumber || '-',
-                position: `موقع ${(l.positionIndex ?? 0) + 1}`,
+                position: formatTirePosition(l.positionIndex, { short: true }),
                 techName: l.techName || 'غير مسجل',
                 driverName: l.driverName || '-',
                 notes: l.notes || '-',

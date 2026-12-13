@@ -20,6 +20,88 @@
   animation: pulse-slow 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+/* Mobile Mode (active automatically on small viewports or when toggled manually) */
+html.mobile-mode body {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
+}
+
+html.mobile-mode .mobile-shell-content {
+  overflow-x: clip;
+}
+
+/* Keep page headers & filter toolbars neatly wrapped inside Mobile Mode */
+html.mobile-mode .mobile-shell-content > div > div > .flex.items-center.justify-between {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+/* Scale down oversized desktop headings and card padding gracefully in Mobile Mode */
+html.mobile-mode .mobile-shell-content h1 {
+  font-size: 1.375rem;
+  line-height: 1.85rem;
+}
+
+html.mobile-mode .mobile-shell-content .p-8 {
+  padding: 1.125rem;
+}
+
+html.mobile-mode .mobile-shell-content .p-20 {
+  padding: 2.25rem 1.25rem;
+}
+
+/* Smooth horizontal scrolling for data tables in Mobile Mode */
+html.mobile-mode .mobile-shell-content table {
+  min-width: 540px;
+}
+
+html.mobile-mode .mobile-shell-content table th,
+html.mobile-mode .mobile-shell-content table td {
+  padding-inline: 0.75rem;
+  padding-block: 0.625rem;
+}
+
+html.mobile-mode .mobile-shell-content div:has(> table) {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* When Phone Mode is manually enabled on a desktop/tablet screen (>= 768px),
+   collapse responsive multi-column grids and horizontal flex toolbars into mobile stacking */
+@media (min-width: 768px) {
+  html.mobile-mode-forced .mobile-shell-content .grid.grid-cols-1 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html.mobile-mode-forced .mobile-shell-content .md\:flex-row,
+  html.mobile-mode-forced .mobile-shell-content .lg\:flex-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  html.mobile-mode-forced .mobile-shell-content .lg\:col-span-2,
+  html.mobile-mode-forced .mobile-shell-content .md\:col-span-2 {
+    grid-column: span 1 / span 1;
+  }
+
+  html.mobile-mode-forced .mobile-shell-content .md\:grid-cols-2,
+  html.mobile-mode-forced .mobile-shell-content .md\:grid-cols-3,
+  html.mobile-mode-forced .mobile-shell-content .lg\:grid-cols-2,
+  html.mobile-mode-forced .mobile-shell-content .lg\:grid-cols-3,
+  html.mobile-mode-forced .mobile-shell-content .lg\:grid-cols-4,
+  html.mobile-mode-forced .mobile-shell-content .xl\:grid-cols-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Keep modals comfortably sized inside the forced phone width */
+  html.mobile-mode-forced [class*="max-w-2xl"],
+  html.mobile-mode-forced [class*="max-w-3xl"],
+  html.mobile-mode-forced [class*="max-w-4xl"],
+  html.mobile-mode-forced [class*="max-w-lg"] {
+    max-width: 416px;
+  }
+}
+
 @media print {
   @page {
     size: A4;

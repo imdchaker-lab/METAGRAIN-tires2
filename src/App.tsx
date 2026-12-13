@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { ViewModeProvider } from './contexts/ViewModeContext';
 import LoginPage from './pages/LoginPage';
 import SetupWizard from './pages/SetupWizard';
 import Vehicles from './pages/Vehicles';
@@ -55,25 +56,27 @@ function AdminRoute({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <Router>
-      <AuthProvider>
-        <Routes>
-          <Route path="/setup" element={<SetupWizard />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/" element={<PrivateRoute><Vehicles /></PrivateRoute>} />
-          <Route path="/vehicle/:id" element={<PrivateRoute><VehicleDetail /></PrivateRoute>} />
-          <Route path="/drivers" element={<PrivateRoute><Drivers /></PrivateRoute>} />
-          <Route path="/logs" element={<PrivateRoute><Logs /></PrivateRoute>} />
-          <Route path="/users" element={<AdminRoute><Users /></AdminRoute>} />
-          <Route path="/settings" element={<PrivateRoute><Settings /></PrivateRoute>} />
-          <Route path="/my-activity" element={<PrivateRoute><UserLog /></PrivateRoute>} />
-          <Route path="/inventory" element={<PrivateRoute><Inventory /></PrivateRoute>} />
-          <Route path="/receiving" element={<PrivateRoute><Receiving /></PrivateRoute>} />
-          <Route path="/scrap" element={<PrivateRoute><ScrapLog /></PrivateRoute>} />
-          <Route path="/reports" element={<PrivateRoute><Reports /></PrivateRoute>} />
-          <Route path="/tire/:id" element={<PrivateRoute><TireHistory /></PrivateRoute>} />
-          <Route path="*" element={<Navigate to="/" />} />
-        </Routes>
-      </AuthProvider>
+      <ViewModeProvider>
+        <AuthProvider>
+          <Routes>
+            <Route path="/setup" element={<SetupWizard />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/" element={<PrivateRoute><Vehicles /></PrivateRoute>} />
+            <Route path="/vehicle/:id" element={<PrivateRoute><VehicleDetail /></PrivateRoute>} />
+            <Route path="/drivers" element={<PrivateRoute><Drivers /></PrivateRoute>} />
+            <Route path="/logs" element={<PrivateRoute><Logs /></PrivateRoute>} />
+            <Route path="/users" element={<AdminRoute><Users /></AdminRoute>} />
+            <Route path="/settings" element={<PrivateRoute><Settings /></PrivateRoute>} />
+            <Route path="/my-activity" element={<PrivateRoute><UserLog /></PrivateRoute>} />
+            <Route path="/inventory" element={<PrivateRoute><Inventory /></PrivateRoute>} />
+            <Route path="/receiving" element={<PrivateRoute><Receiving /></PrivateRoute>} />
+            <Route path="/scrap" element={<PrivateRoute><ScrapLog /></PrivateRoute>} />
+            <Route path="/reports" element={<PrivateRoute><Reports /></PrivateRoute>} />
+            <Route path="/tire/:id" element={<PrivateRoute><TireHistory /></PrivateRoute>} />
+            <Route path="*" element={<Navigate to="/" />} />
+          </Routes>
+        </AuthProvider>
+      </ViewModeProvider>
     </Router>
   );
 }

@@ -12,10 +12,20 @@ import ImageUploadField from '../components/ImageUploadField';
 import VehicleFormModal, { VehicleFormValues } from '../components/VehicleFormModal';
 import StockTirePickerModal from '../components/StockTirePickerModal';
 import EditInstallDateModal, { EditInstallDateTarget } from '../components/EditInstallDateModal';
-import { VEHICLE_LAYOUTS, getVehicleTypeMeta } from '../constants/vehicleLayouts';
+import {
+  DEFAULT_SPARE_COUNT,
+  MAX_SPARE_COUNT,
+  SPARE_POSITION_BASE,
+  VEHICLE_LAYOUTS,
+  formatTirePosition,
+  getSpareSlotNumber,
+  getVehicleTypeMeta,
+  isSparePosition,
+} from '../constants/vehicleLayouts';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
 import { toDateTimeLocalValue, updateTireInstallDate } from '../lib/tireInstallDate';
 import { rotateTirePosition } from '../lib/tireRotation';
+import { scrapMountedTire } from '../lib/tireScrap';
 import { cn } from '../lib/utils';
 
 export default function VehicleDetail() {
@@ -35,7 +45,7 @@ export default function VehicleDetail() {
   const [activeTire, setActiveTire] = useState<Tire | null>(null);
   const [preselectedTire, setPreselectedTire] = useState<Tire | null>(null);
   const [replacementTireId, setReplacementTireId] = useState('');
-  const [tireModalMode, setTireModalMode] = useState<'edit' | 'replace'>('edit');
+  const [tireModalMode, setTireModalMode] = useState<'edit' | 'replace' | 'scrap'>('edit');
   const [replaceSubMode, setReplaceSubMode] = useState<'from_stock' | 'same_vehicle' | 'other_vehicle'>('from_stock');
   const [targetSameVehiclePos, setTargetSameVehiclePos] = useState<number | null>(null);
   const [otherVehicles, setOtherVehicles] = useState<Vehicle[]>([]);
@@ -57,6 +67,9 @@ export default function VehicleDetail() {
   const [editVehicleError, setEditVehicleError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isUpdatingDriver, setIsUpdatingDriver] = useState(false);
+  const [driverSearch, setDriverSearch] = useState('');
+  const [driverAssignError, setDriverAssignError] = useState('');
+  const [fleetVehiclesForDrivers, setFleetVehiclesForDrivers] = useState<Pick<Vehicle, 'id' | 'plateNumber' | 'driverId'>[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
@@ -207,6 +220,32 @@ export default function VehicleDetail() {
       setSelectedTechId(user.id);
     }
   }, [user, isTech, selectedTechId]);
+
+  // Load fleet vehicle assignments whenever the driver modal opens so multi-vehicle drivers are visible
+  useEffect(() => {
+    if (!isDriverModalOpen) return;
+    setDriverSearch('');
+    setDriverAssignError('');
+    let cancelled = false;
+    db.from('vehicles')
+      .select('id, plateNumber, driverId')
+      .then(({ data }) => {
+        if (cancelled || !data) return;
+        setFleetVehiclesForDrivers(
+          data.map((v: any) => ({
+            id: v.id,
+            plateNumber: v.plateNumber || v.plate_number,
+            driverId: v.driverId || v.driver_id || undefined,
+          }))
+        );
+      })
+      .catch((err) => {
+        console.error('Error loading fleet vehicles for driver picker:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDriverModalOpen]);
 
   // Load other vehicles & their mounted tires when switching to cross-vehicle swap
   useEffect(() => {
@@ -380,11 +419,14 @@ export default function VehicleDetail() {
       return;
     }
 
+    const isDirectScrap = Boolean(isAdmin && activeTire && !preselectedTire && tireModalMode === 'scrap');
     const isRotation = Boolean(activeTire && (preselectedTire || tireModalMode === 'replace'));
     const isPositionMove = Boolean(isRotation && !preselectedTire && replaceSubMode === 'same_vehicle');
     const isCrossVehicleSwap = Boolean(isRotation && !preselectedTire && replaceSubMode === 'other_vehicle');
 
-    if (isPositionMove) {
+    if (isDirectScrap) {
+      if (!activeTire) return;
+    } else if (isPositionMove) {
       if (targetSameVehiclePos === null) {
         setFormError('يرجى اختيار الموضع الجديد للعجلة');
         return;
@@ -418,6 +460,21 @@ export default function VehicleDetail() {
       const chosenInstallIso = !Number.isNaN(parsedInstallDate.getTime())
         ? parsedInstallDate.toISOString()
         : new Date().toISOString();
+
+      if (isDirectScrap && activeTire) {
+        const { error: scrapErr } = await scrapMountedTire({
+          tireId: activeTire.id,
+          scrapReason: scrapReason.trim() || undefined,
+          scrapImageUrl: scrapImageUrl || null,
+          techId: currentTech.uid,
+          timestampIso: chosenInstallIso,
+        });
+        if (scrapErr) throw new Error(scrapErr.message);
+
+        setIsTireModalOpen(false);
+        fetchData();
+        return;
+      }
 
       if (isPositionMove && activeTire && targetSameVehiclePos !== null) {
         const { error: rotateErr } = await rotateTirePosition({
@@ -781,6 +838,7 @@ export default function VehicleDetail() {
   const handleUpdateVehicleDriver = async (drId: string) => {
     if (!vehicle || !id) return;
     setIsUpdatingDriver(true);
+    setDriverAssignError('');
     try {
       const { error } = await db
         .from('vehicles')
@@ -793,9 +851,9 @@ export default function VehicleDetail() {
       setIsDriverModalOpen(false);
       // Refresh data to show changes
       fetchData();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error updating vehicle driver:', error);
-      alert('حدث خطأ أثناء تعيين السائق');
+      setDriverAssignError(error?.message || 'حدث خطأ أثناء تعيين السائق');
     } finally {
       setIsUpdatingDriver(false);
     }
@@ -907,8 +965,10 @@ export default function VehicleDetail() {
   const mountedTirePositions = Object.keys(tires)
     .map((k) => Number(k))
     .filter((n) => Number.isFinite(n) && n >= 0);
+  const mountedAxlePositions = mountedTirePositions.filter((n) => !isSparePosition(n));
+  const mountedSparePositions = mountedTirePositions.filter((n) => isSparePosition(n));
   const minRequiredSlots =
-    mountedTirePositions.length > 0 ? Math.max(...mountedTirePositions) + 1 : 0;
+    mountedAxlePositions.length > 0 ? Math.max(...mountedAxlePositions) + 1 : 0;
 
   const layout = VEHICLE_LAYOUTS[vehicle.layoutType];
 
@@ -1119,7 +1179,7 @@ export default function VehicleDetail() {
                                         tireSerialNumber: log.tireSerialNumber || '-',
                                         logId: log.id,
                                         currentTimestamp: log.timestamp,
-                                        positionLabel: `موضع ${(log.positionIndex ?? 0) + 1}`,
+                                        positionLabel: formatTirePosition(log.positionIndex, { short: true }),
                                         actionLabel: log.action === 'rotate' ? 'تدوير / استبدال' : 'تركيب',
                                       })
                                     }
@@ -1133,8 +1193,13 @@ export default function VehicleDetail() {
                             </div>
                           </div>
                           <div className="text-right">
-                            <span className="px-3 py-1 bg-slate-100 text-slate-600 rounded-lg text-xs font-bold">
-                              الموضع: {log.positionIndex + 1}
+                            <span className={cn(
+                              "px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap",
+                              isSparePosition(log.positionIndex)
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-slate-100 text-slate-600"
+                            )}>
+                              {formatTirePosition(log.positionIndex)}
                             </span>
                           </div>
                         </div>
@@ -1202,9 +1267,15 @@ export default function VehicleDetail() {
                           <tr key={tire.id} className="hover:bg-slate-50/50 transition-colors">
                             <td className="p-4">
                               <div className="flex items-center gap-2">
-                                <span className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold text-xs">
-                                  {parseInt(pos) + 1}
-                                </span>
+                                {isSparePosition(parseInt(pos)) ? (
+                                  <span className="px-2.5 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-xs whitespace-nowrap">
+                                    احتياطي {getSpareSlotNumber(parseInt(pos))}
+                                  </span>
+                                ) : (
+                                  <span className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold text-xs">
+                                    {parseInt(pos) + 1}
+                                  </span>
+                                )}
                                 <button 
                                   onClick={() => navigate(`/tire/${tire.id}`)}
                                   className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-indigo-600 transition-colors"
@@ -1233,7 +1304,7 @@ export default function VehicleDetail() {
                                         tireSerialNumber: tire.serialNumber,
                                         logId: currentInstallLog?.id || null,
                                         currentTimestamp: installTs || null,
-                                        positionLabel: `موضع ${parseInt(pos) + 1}`,
+                                        positionLabel: formatTirePosition(parseInt(pos), { short: true }),
                                       })
                                     }
                                     className="p-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-600 transition-colors"
@@ -1301,14 +1372,18 @@ export default function VehicleDetail() {
           <div className="bg-indigo-600 p-6 rounded-3xl text-white shadow-xl shadow-indigo-100 relative overflow-hidden">
             <History className="absolute -bottom-4 -left-4 w-24 h-24 text-white/10" />
             <h2 className="text-lg font-bold mb-4">إحصائيات العجلات</h2>
-            <div className="grid grid-cols-2 gap-4 relative z-10">
+            <div className="grid grid-cols-3 gap-3 relative z-10">
               <div className="bg-white/10 p-3 rounded-2xl backdrop-blur-sm">
-                <p className="text-xs text-white/70">المجموع</p>
-                <p className="text-2xl font-black">{layout?.axles.reduce((acc, a) => acc + a.tireCount, 0)}</p>
+                <p className="text-[11px] text-white/75">المحاور</p>
+                <p className="text-2xl font-black tabular-nums">{layout?.axles.reduce((acc, a) => acc + a.tireCount, 0)}</p>
               </div>
               <div className="bg-white/10 p-3 rounded-2xl backdrop-blur-sm">
-                <p className="text-xs text-white/70">المركبة</p>
-                <p className="text-2xl font-black">{Object.keys(tires).length}</p>
+                <p className="text-[11px] text-white/75">المركبة</p>
+                <p className="text-2xl font-black tabular-nums">{mountedAxlePositions.length}</p>
+              </div>
+              <div className="bg-amber-400/20 border border-amber-300/30 p-3 rounded-2xl backdrop-blur-sm">
+                <p className="text-[11px] text-amber-100">احتياطية</p>
+                <p className="text-2xl font-black tabular-nums text-amber-200">{mountedSparePositions.length}</p>
               </div>
             </div>
           </div>
@@ -1402,12 +1477,16 @@ export default function VehicleDetail() {
               <div className="p-6 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                 <div>
                   <h3 className="text-xl font-bold text-slate-900">
-                    {activeTire && (preselectedTire || tireModalMode === 'replace')
-                      ? `تدوير واستبدال العجلة - موضع ${selectedPos! + 1}`
-                      : `إدارة العجلة - موضع ${selectedPos! + 1}`}
+                    {activeTire && !preselectedTire && tireModalMode === 'scrap'
+                      ? `إتلاف العجلة - ${formatTirePosition(selectedPos, { short: true })}`
+                      : activeTire && (preselectedTire || tireModalMode === 'replace')
+                      ? `تدوير واستبدال العجلة - ${formatTirePosition(selectedPos, { short: true })}`
+                      : `إدارة العجلة - ${formatTirePosition(selectedPos, { short: true })}`}
                   </h3>
                   <p className="text-xs text-slate-500 mt-1">
-                    {activeTire && (preselectedTire || tireModalMode === 'replace')
+                    {activeTire && !preselectedTire && tireModalMode === 'scrap'
+                      ? `إتلاف العجلة المركبة وترك ${formatTirePosition(selectedPos)} فارغاً دون تركيب عجلة بديلة`
+                      : activeTire && (preselectedTire || tireModalMode === 'replace')
                       ? replaceSubMode === 'same_vehicle'
                         ? 'تغيير موضع العجلة أو تبادلها مع موضع آخر في نفس المركبة'
                         : replaceSubMode === 'other_vehicle'
@@ -1429,7 +1508,7 @@ export default function VehicleDetail() {
                 )}
 
                 {activeTire && !preselectedTire && (
-                  <div className="flex p-1 bg-slate-100 rounded-2xl">
+                  <div className="flex p-1 bg-slate-100 rounded-2xl gap-1">
                     <button
                       type="button"
                       onClick={() => {
@@ -1447,11 +1526,11 @@ export default function VehicleDetail() {
                         setFormError('');
                       }}
                       className={cn(
-                        "flex-1 py-2.5 rounded-xl text-xs font-bold transition-all",
+                        "flex-1 py-2.5 px-2 rounded-xl text-xs font-bold transition-all",
                         tireModalMode === 'edit' ? "bg-white text-indigo-600 shadow-sm" : "text-slate-500 hover:text-slate-700"
                       )}
                     >
-                      تعديل بيانات العجلة
+                      تعديل البيانات
                     </button>
                     <button
                       type="button"
@@ -1472,13 +1551,32 @@ export default function VehicleDetail() {
                         setFormError('');
                       }}
                       className={cn(
-                        "flex-1 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5",
+                        "flex-1 py-2.5 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5",
                         tireModalMode === 'replace' ? "bg-amber-500 text-white shadow-sm" : "text-slate-500 hover:text-slate-700"
                       )}
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       <span>تدوير واستبدال</span>
                     </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTireModalMode('scrap');
+                          setScrapReason('');
+                          setScrapImageUrl(null);
+                          setInstallDate(toDateTimeLocalValue(new Date()));
+                          setFormError('');
+                        }}
+                        className={cn(
+                          "flex-1 py-2.5 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5",
+                          tireModalMode === 'scrap' ? "bg-rose-600 text-white shadow-sm" : "text-rose-600 hover:bg-rose-50"
+                        )}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>إتلاف العجلة</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -1611,10 +1709,12 @@ export default function VehicleDetail() {
                     </select>
                   </div>
 
-                  {(!activeTire || preselectedTire || tireModalMode === 'replace') ? (
+                  {(!activeTire || preselectedTire || tireModalMode === 'replace' || tireModalMode === 'scrap') ? (
                     <div className="col-span-2">
                       <label className="block text-sm font-bold text-slate-700 mb-2">
-                        {activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode !== 'from_stock'
+                        {activeTire && !preselectedTire && tireModalMode === 'scrap'
+                          ? 'تاريخ الإتلاف'
+                          : activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode !== 'from_stock'
                           ? 'تاريخ التدوير / التبديل'
                           : 'تاريخ التركيب'}
                       </label>
@@ -1683,11 +1783,72 @@ export default function VehicleDetail() {
                     </div>
                   )}
 
-                  {activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode === 'same_vehicle' ? (() => {
+                  {activeTire && !preselectedTire && tireModalMode === 'scrap' ? (
+                    <div className="col-span-2 space-y-4">
+                      <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-black text-rose-800">
+                            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                            <span>تأكيد إتلاف العجلة وترك الموضع فارغاً</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[11px] font-bold">
+                            <ShieldCheck className="w-3 h-3" />
+                            <span>صلاحية المسؤول</span>
+                          </span>
+                        </div>
+                        <div className="p-3 bg-white/90 border border-rose-100 rounded-xl flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="font-mono font-black text-sm text-slate-900 truncate">
+                              #{activeTire.serialNumber}
+                            </p>
+                            <p className="text-xs text-slate-600 font-medium truncate">
+                              {activeTire.brand} · {activeTire.size}
+                            </p>
+                          </div>
+                          <span className="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-700 text-xs font-bold shrink-0">
+                            {formatTirePosition(selectedPos, { short: true })}
+                          </span>
+                        </div>
+                        <p className="text-xs text-rose-800/90 leading-relaxed">
+                          سيتم نقل هذا الإطار إلى <span className="font-bold">سجل الإتلاف</span> كإطار تالف، وسيبقى <span className="font-bold">{formatTirePosition(selectedPos)}</span> فارغاً في المركبة دون الحاجة لتركيب إطار بديل الآن.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-bold text-slate-700 mb-2">
+                          سبب الإتلاف (اختياري)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={500}
+                          value={scrapReason}
+                          onChange={(e) => setScrapReason(e.target.value)}
+                          placeholder="مثال: انفجار الإطار / تآكل كامل / تمزق جانبي"
+                          className="w-full px-4 py-3 bg-slate-50 border border-rose-200 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-none text-sm"
+                        />
+                      </div>
+
+                      <ImageUploadField
+                        category="scrap"
+                        value={scrapImageUrl}
+                        onChange={setScrapImageUrl}
+                        label="صورة العجلة التالفة (اختياري)"
+                        emptyActionText="رفع أو التقاط صورة للعجلة التالفة"
+                        accent="rose"
+                        compact
+                      />
+                    </div>
+                  ) : activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode === 'same_vehicle' ? (() => {
                     const totalSlots = layout?.axles.reduce((acc, a) => acc + a.tireCount, 0) || 0;
-                    const availablePositions = Array.from({ length: totalSlots }, (_, idx) => idx).filter(
-                      (pos) => pos !== selectedPos
-                    );
+                    const highestOccupiedSpare = mountedSparePositions.length > 0
+                      ? Math.max(...mountedSparePositions.map((p) => getSpareSlotNumber(p)))
+                      : 0;
+                    const spareCount = Math.min(MAX_SPARE_COUNT, Math.max(DEFAULT_SPARE_COUNT, highestOccupiedSpare));
+                    const sparePositions = Array.from({ length: spareCount }, (_, i) => SPARE_POSITION_BASE + i);
+                    const availablePositions = [
+                      ...Array.from({ length: totalSlots }, (_, idx) => idx),
+                      ...sparePositions,
+                    ].filter((pos) => pos !== selectedPos);
                     const occupantAtTarget =
                       targetSameVehiclePos !== null ? tires[targetSameVehiclePos] || null : null;
 
@@ -1695,10 +1856,10 @@ export default function VehicleDetail() {
                       <div className="col-span-2 space-y-4">
                         <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-2xl text-xs text-amber-900 space-y-1">
                           <p className="font-bold">
-                            العجلة الحالية: <span className="font-mono">#{activeTire.serialNumber}</span> (موضع {(selectedPos ?? 0) + 1})
+                            العجلة الحالية: <span className="font-mono">#{activeTire.serialNumber}</span> ({formatTirePosition(selectedPos, { short: true })})
                           </p>
                           <p className="text-amber-800/90">
-                            اختر الموضع الجديد أدناه؛ إذا كان به عجلة فسيتم تبادل الموضعين تلقائياً.
+                            اختر الموضع الجديد أدناه (بما في ذلك خانات العجلات الاحتياطية)؛ إذا كان به عجلة فسيتم تبادل الموضعين تلقائياً.
                           </p>
                         </div>
 
@@ -1710,6 +1871,7 @@ export default function VehicleDetail() {
                             {availablePositions.map((pos) => {
                               const occupant = tires[pos];
                               const isSelected = targetSameVehiclePos === pos;
+                              const isSpare = isSparePosition(pos);
                               return (
                                 <button
                                   key={pos}
@@ -1724,11 +1886,15 @@ export default function VehicleDetail() {
                                       ? "bg-amber-50 border-amber-500 ring-2 ring-amber-500/20 shadow-sm"
                                       : occupant
                                       ? "bg-white border-slate-200 hover:border-amber-300"
+                                      : isSpare
+                                      ? "bg-amber-50/30 border-dashed border-amber-300 hover:border-amber-500 hover:bg-amber-50"
                                       : "bg-slate-50 border-dashed border-slate-300 hover:border-emerald-400 hover:bg-emerald-50/40"
                                   )}
                                 >
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs font-black text-slate-900">موضع {pos + 1}</span>
+                                    <span className={cn("text-xs font-black", isSpare ? "text-amber-800" : "text-slate-900")}>
+                                      {formatTirePosition(pos, { short: true })}
+                                    </span>
                                     <span
                                       className={cn(
                                         "px-2 py-0.5 rounded-full text-[10px] font-bold",
@@ -1747,7 +1913,9 @@ export default function VehicleDetail() {
                                       <span>{occupant.brand}</span>
                                     </div>
                                   ) : (
-                                    <p className="text-[11px] text-slate-400">نقل إلى موضع فارغ</p>
+                                    <p className="text-[11px] text-slate-400">
+                                      {isSpare ? 'نقل كعجلة احتياطية' : 'نقل إلى موضع فارغ'}
+                                    </p>
                                   )}
                                 </button>
                               );
@@ -1762,11 +1930,11 @@ export default function VehicleDetail() {
                               <span>{occupantAtTarget ? 'ملخص تبادل الموضعين:' : 'ملخص تغيير الموضع:'}</span>
                             </p>
                             <p className="text-slate-700">
-                              • <span className="font-mono font-bold text-indigo-700">#{activeTire.serialNumber}</span>: موضع {(selectedPos ?? 0) + 1} ← موضع {targetSameVehiclePos + 1}
+                              • <span className="font-mono font-bold text-indigo-700">#{activeTire.serialNumber}</span>: {formatTirePosition(selectedPos, { short: true })} ← {formatTirePosition(targetSameVehiclePos, { short: true })}
                             </p>
                             {occupantAtTarget && (
                               <p className="text-slate-700">
-                                • <span className="font-mono font-bold text-amber-700">#{occupantAtTarget.serialNumber}</span>: موضع {targetSameVehiclePos + 1} ← موضع {(selectedPos ?? 0) + 1}
+                                • <span className="font-mono font-bold text-amber-700">#{occupantAtTarget.serialNumber}</span>: {formatTirePosition(targetSameVehiclePos, { short: true })} ← {formatTirePosition(selectedPos, { short: true })}
                               </p>
                             )}
                           </div>
@@ -1825,7 +1993,7 @@ export default function VehicleDetail() {
                       <div className="col-span-2 space-y-4">
                         <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-2xl text-xs text-emerald-900">
                           <p className="font-bold">
-                            تبادل العجلة الحالية <span className="font-mono">#{activeTire.serialNumber}</span> ({vehicle.plateNumber} · موضع {(selectedPos ?? 0) + 1}) مع عجلة مركبة على مركبة أخرى:
+                            تبادل العجلة الحالية <span className="font-mono">#{activeTire.serialNumber}</span> ({vehicle.plateNumber} · {formatTirePosition(selectedPos, { short: true })}) مع عجلة مركبة على مركبة أخرى:
                           </p>
                         </div>
 
@@ -1928,8 +2096,13 @@ export default function VehicleDetail() {
                                       )}
                                     >
                                       <div className="flex items-center justify-between gap-2">
-                                        <span className="text-[11px] font-black text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">
-                                          موضع {(ot.currentPosition ?? 0) + 1}
+                                        <span className={cn(
+                                          "text-[11px] font-black px-2 py-0.5 rounded-md",
+                                          isSparePosition(ot.currentPosition)
+                                            ? "text-amber-800 bg-amber-100"
+                                            : "text-indigo-700 bg-indigo-50"
+                                        )}>
+                                          {formatTirePosition(ot.currentPosition, { short: true })}
                                         </span>
                                         <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-bold border", condMeta.badgeClass)}>
                                           {condMeta.label}
@@ -1956,10 +2129,10 @@ export default function VehicleDetail() {
                               <span>ملخص التبادل بين المركبتين:</span>
                             </p>
                             <p className="text-slate-700">
-                              • <span className="font-mono font-bold text-indigo-700">#{activeTire.serialNumber}</span>: تنتقل إلى <span className="font-bold">{chosenOtherVehicle.plateNumber}</span> (موضع {(chosenOtherTire.currentPosition ?? 0) + 1})
+                              • <span className="font-mono font-bold text-indigo-700">#{activeTire.serialNumber}</span>: تنتقل إلى <span className="font-bold">{chosenOtherVehicle.plateNumber}</span> ({formatTirePosition(chosenOtherTire.currentPosition, { short: true })})
                             </p>
                             <p className="text-slate-700">
-                              • <span className="font-mono font-bold text-emerald-700">#{chosenOtherTire.serialNumber}</span>: تنتقل إلى <span className="font-bold">{vehicle.plateNumber}</span> (موضع {(selectedPos ?? 0) + 1})
+                              • <span className="font-mono font-bold text-emerald-700">#{chosenOtherTire.serialNumber}</span>: تنتقل إلى <span className="font-bold">{vehicle.plateNumber}</span> ({formatTirePosition(selectedPos, { short: true })})
                             </p>
                           </div>
                         )}
@@ -2137,6 +2310,7 @@ export default function VehicleDetail() {
                     disabled={
                       !isTech ||
                       isSubmitting ||
+                      (tireModalMode === 'scrap' && !isAdmin) ||
                       (Boolean(activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode === 'same_vehicle') &&
                         targetSameVehiclePos === null) ||
                       (Boolean(activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode === 'other_vehicle') &&
@@ -2144,7 +2318,9 @@ export default function VehicleDetail() {
                     }
                     className={cn(
                       "flex-1 text-white font-bold py-4 rounded-2xl transition-all shadow-lg flex items-center justify-center gap-2 disabled:opacity-50",
-                      activeTire && (preselectedTire || tireModalMode === 'replace')
+                      activeTire && !preselectedTire && tireModalMode === 'scrap'
+                        ? "bg-rose-600 hover:bg-rose-700 shadow-rose-100"
+                        : activeTire && (preselectedTire || tireModalMode === 'replace')
                         ? replaceSubMode === 'other_vehicle' && !preselectedTire
                           ? "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-100"
                           : "bg-amber-600 hover:bg-amber-700 shadow-amber-100"
@@ -2153,6 +2329,11 @@ export default function VehicleDetail() {
                   >
                     {isSubmitting ? (
                       <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : activeTire && !preselectedTire && tireModalMode === 'scrap' ? (
+                      <>
+                        <Trash2 className="w-5 h-5" />
+                        <span>تأكيد إتلاف العجلة وترك الموضع فارغاً</span>
+                      </>
                     ) : activeTire && (preselectedTire || tireModalMode === 'replace') ? (
                       !preselectedTire && replaceSubMode === 'same_vehicle' ? (
                         <>
@@ -2161,7 +2342,7 @@ export default function VehicleDetail() {
                             {targetSameVehiclePos !== null && tires[targetSameVehiclePos]
                               ? 'تبادل موضعي العجلتين'
                               : targetSameVehiclePos !== null
-                              ? `نقل العجلة إلى موضع ${targetSameVehiclePos + 1}`
+                              ? `نقل العجلة إلى ${formatTirePosition(targetSameVehiclePos, { short: true })}`
                               : 'تغيير موضع العجلة'}
                           </span>
                         </>
@@ -2184,7 +2365,7 @@ export default function VehicleDetail() {
                     )}
                   </button>
                   
-                  {activeTire && (
+                  {activeTire && tireModalMode !== 'scrap' && (
                     <button 
                       type="button"
                       onClick={handleRemoveTire}
@@ -2221,17 +2402,19 @@ export default function VehicleDetail() {
               initial={{ scale: 0.95, opacity: 0, y: 20 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0, y: 20 }}
-              className="relative w-full max-w-md bg-white rounded-[2.5rem] shadow-2xl p-8 overflow-hidden"
+              className="relative w-full max-w-md bg-white rounded-[2.5rem] shadow-2xl p-8 overflow-hidden max-h-[88vh] flex flex-col"
               dir="rtl"
             >
-              <div className="flex items-center justify-between mb-8">
+              <div className="flex items-center justify-between mb-5 shrink-0">
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-indigo-200">
+                  <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-indigo-200 shrink-0">
                     <User className="w-6 h-6" />
                   </div>
                   <div>
                     <h2 className="text-xl font-bold text-slate-900">تعيين سائق</h2>
-                    <p className="text-xs text-slate-500 font-medium tracking-wide">اختر السائق المسؤول عن المركبة {vehicle.plateNumber}</p>
+                    <p className="text-xs text-slate-500 font-medium">
+                      المركبة {vehicle.plateNumber} · يمكن تعيين السائق على أكثر من مركبة
+                    </p>
                   </div>
                 </div>
                 <button onClick={() => setIsDriverModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
@@ -2239,44 +2422,85 @@ export default function VehicleDetail() {
                 </button>
               </div>
 
-              <div className="space-y-3 max-h-[400px] overflow-y-auto pr-1">
-                {drivers.map((driver) => (
-                  <button
-                    key={driver.id}
-                    onClick={() => handleUpdateVehicleDriver(driver.id)}
-                    disabled={isUpdatingDriver}
-                    className={cn(
-                      "w-full flex items-center gap-4 p-4 rounded-2xl border transition-all text-right group",
-                      vehicle.driverId === driver.id 
-                        ? "bg-indigo-50 border-indigo-200 ring-2 ring-indigo-500/10" 
-                        : "bg-white border-slate-100 hover:border-indigo-200 hover:bg-indigo-50/30"
-                    )}
-                  >
-                    <div className={cn(
-                      "w-10 h-10 rounded-xl flex items-center justify-center transition-colors",
-                      vehicle.driverId === driver.id ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-400 group-hover:bg-indigo-100 group-hover:text-indigo-600"
-                    )}>
-                      <User className="w-5 h-5" />
-                    </div>
-                    <div className="flex-1">
-                      <p className="font-bold text-slate-900">{driver.name}</p>
-                      <p className="text-xs text-slate-400 font-medium">{driver.phone || driver.licenseNumber || 'بدون رقم هاتف'}</p>
-                    </div>
-                    {vehicle.driverId === driver.id && (
-                      <div className="w-2 h-2 rounded-full bg-indigo-600" />
-                    )}
-                  </button>
-                ))}
+              {driverAssignError && (
+                <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold shrink-0">
+                  {driverAssignError}
+                </div>
+              )}
+
+              {drivers.length > 4 && (
+                <div className="relative mb-3 shrink-0">
+                  <input
+                    type="text"
+                    value={driverSearch}
+                    onChange={(e) => setDriverSearch(e.target.value)}
+                    placeholder="ابحث باسم السائق أو رقم الهاتف..."
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-3 overflow-y-auto pr-1 flex-1">
+                {drivers
+                  .filter((driver) => {
+                    const q = driverSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      driver.name?.toLowerCase().includes(q) ||
+                      driver.phone?.toLowerCase().includes(q) ||
+                      driver.licenseNumber?.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((driver) => {
+                    const otherAssignedPlates = fleetVehiclesForDrivers
+                      .filter((fv) => fv.driverId === driver.id && fv.id !== vehicle.id)
+                      .map((fv) => fv.plateNumber);
+
+                    return (
+                      <button
+                        key={driver.id}
+                        onClick={() => handleUpdateVehicleDriver(driver.id)}
+                        disabled={isUpdatingDriver}
+                        className={cn(
+                          "w-full flex items-center gap-4 p-4 rounded-2xl border transition-all text-right group",
+                          vehicle.driverId === driver.id 
+                            ? "bg-indigo-50 border-indigo-200 ring-2 ring-indigo-500/10" 
+                            : "bg-white border-slate-100 hover:border-indigo-200 hover:bg-indigo-50/30"
+                        )}
+                      >
+                        <div className={cn(
+                          "w-10 h-10 rounded-xl flex items-center justify-center transition-colors shrink-0",
+                          vehicle.driverId === driver.id ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-400 group-hover:bg-indigo-100 group-hover:text-indigo-600"
+                        )}>
+                          <User className="w-5 h-5" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-bold text-slate-900 truncate">{driver.name}</p>
+                          <p className="text-xs text-slate-400 font-medium truncate">
+                            {driver.phone || driver.licenseNumber || 'بدون رقم هاتف'}
+                          </p>
+                          {otherAssignedPlates.length > 0 && (
+                            <p className="text-[11px] text-indigo-600 font-semibold truncate mt-0.5">
+                              معيّن أيضاً على: {otherAssignedPlates.join('، ')}
+                            </p>
+                          )}
+                        </div>
+                        {vehicle.driverId === driver.id && (
+                          <div className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
 
                 <button
                   onClick={() => handleUpdateVehicleDriver('')}
                   disabled={isUpdatingDriver}
                   className="w-full flex items-center gap-4 p-4 rounded-2xl border border-slate-100 bg-white hover:border-red-200 hover:bg-red-50/30 transition-all text-right text-red-600 font-bold text-sm"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-red-50 flex items-center justify-center">
+                  <div className="w-10 h-10 rounded-xl bg-red-50 flex items-center justify-center shrink-0">
                     <X className="w-5 h-5" />
                   </div>
-                  إلغاء التعيين الحالي
+                  إلغاء التعيين عن هذه المركبة فقط
                 </button>
               </div>
 
@@ -2379,7 +2603,7 @@ export default function VehicleDetail() {
                           {(Object.entries(tires) as [string, Tire][]).length > 0 ? (
                             (Object.entries(tires) as [string, Tire][]).sort(([a], [b]) => parseInt(a) - parseInt(b)).map(([pos, tire]) => (
                               <tr key={tire.id}>
-                                <td className="p-4 text-xs font-bold text-slate-900">{parseInt(pos) + 1}</td>
+                                <td className="p-4 text-xs font-bold text-slate-900">{formatTirePosition(parseInt(pos), { short: true })}</td>
                                 <td className="p-4 text-xs font-mono font-bold text-indigo-600">{tire.serialNumber}</td>
                                 <td className="p-4 text-xs text-slate-600">{tire.brand}</td>
                               </tr>
@@ -2418,7 +2642,7 @@ export default function VehicleDetail() {
                                log.action === 'scrap' ? 'إتلاف' :
                                log.action === 'rotate' ? 'تدوير' :
                                log.action === 'add' ? 'إضافة' :
-                               log.action === 'delete' ? 'حذف' : 'تحديث'} في الموضع {log.positionIndex + 1}
+                               log.action === 'delete' ? 'حذف' : 'تحديث'} في {formatTirePosition(log.positionIndex)}
                               {log.tireSerialNumber && log.tireSerialNumber !== 'N/A' && <span className="mr-1 text-indigo-600"> (#{log.tireSerialNumber})</span>}
                             </p>
                             <p className="text-[10px] text-slate-400 font-medium">بواسطة: {log.techName}</p>

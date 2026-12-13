@@ -17,9 +17,12 @@ import {
   Trash2,
   ExternalLink,
   Pencil,
+  Check,
+  Link2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
+import { getVehicleTypeMeta } from '../constants/vehicleLayouts';
 
 export default function Drivers() {
   const { isAdmin: isSystemAdmin, isMaintenanceManager, isTech, user, profile } = useAuth();
@@ -38,11 +41,21 @@ export default function Drivers() {
   const [newPhone, setNewPhone] = useState('');
   const [newLicenseNumber, setNewLicenseNumber] = useState('');
   const [newNotes, setNewNotes] = useState('');
+  const [formVehicleIds, setFormVehicleIds] = useState<string[]>([]);
+  const [formVehicleSearch, setFormVehicleSearch] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
+  // Dedicated multi-vehicle assignment modal state
+  const [assigningDriver, setAssigningDriver] = useState<Driver | null>(null);
+  const [selectedVehicleIds, setSelectedVehicleIds] = useState<string[]>([]);
+  const [vehicleSearchQuery, setVehicleSearchQuery] = useState('');
+  const [isSavingAssignments, setIsSavingAssignments] = useState(false);
+  const [assignError, setAssignError] = useState('');
+
   const canAddDriver = isSystemAdmin || isMaintenanceManager || isTech;
   const canEditDriver = isSystemAdmin;
+  const canAssignVehicles = isSystemAdmin || isMaintenanceManager || isTech;
   const canDeleteDriver = isSystemAdmin || isMaintenanceManager;
 
   const fetchDrivers = async () => {
@@ -84,14 +97,23 @@ export default function Drivers() {
     return db.subscribe(['drivers', 'vehicles'], fetchDrivers);
   }, []);
 
+  const driversById = drivers.reduce<Record<string, Driver>>((acc, d) => {
+    acc[d.id] = d;
+    return acc;
+  }, {});
+
   const filteredDrivers = drivers.filter((d) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
+    const assignedPlates = vehicles
+      .filter((v) => v.driverId === d.id)
+      .map((v) => v.plateNumber?.toLowerCase() || '');
     return (
       d.name?.toLowerCase().includes(q) ||
       d.phone?.toLowerCase().includes(q) ||
       d.licenseNumber?.toLowerCase().includes(q) ||
-      d.notes?.toLowerCase().includes(q)
+      d.notes?.toLowerCase().includes(q) ||
+      assignedPlates.some((plate) => plate.includes(q))
     );
   });
 
@@ -101,6 +123,8 @@ export default function Drivers() {
     setNewPhone('');
     setNewLicenseNumber('');
     setNewNotes('');
+    setFormVehicleIds([]);
+    setFormVehicleSearch('');
     setFormError('');
     setIsAddModalOpen(true);
   };
@@ -112,6 +136,8 @@ export default function Drivers() {
     setNewPhone(driver.phone || '');
     setNewLicenseNumber(driver.licenseNumber || '');
     setNewNotes(driver.notes || '');
+    setFormVehicleIds(vehicles.filter((v) => v.driverId === driver.id).map((v) => v.id));
+    setFormVehicleSearch('');
     setFormError('');
     setIsAddModalOpen(true);
   };
@@ -120,7 +146,110 @@ export default function Drivers() {
     if (isSubmitting) return;
     setIsAddModalOpen(false);
     setEditingDriver(null);
+    setFormVehicleIds([]);
+    setFormVehicleSearch('');
     setFormError('');
+  };
+
+  const openAssignVehiclesModal = (driver: Driver) => {
+    if (!canAssignVehicles) return;
+    setAssigningDriver(driver);
+    setSelectedVehicleIds(vehicles.filter((v) => v.driverId === driver.id).map((v) => v.id));
+    setVehicleSearchQuery('');
+    setAssignError('');
+  };
+
+  const closeAssignVehiclesModal = () => {
+    if (isSavingAssignments) return;
+    setAssigningDriver(null);
+    setSelectedVehicleIds([]);
+    setVehicleSearchQuery('');
+    setAssignError('');
+  };
+
+  const toggleVehicleSelection = (vehicleId: string, setter: React.Dispatch<React.SetStateAction<string[]>>) => {
+    setter((prev) =>
+      prev.includes(vehicleId) ? prev.filter((id) => id !== vehicleId) : [...prev, vehicleId]
+    );
+  };
+
+  const syncDriverVehicleAssignments = async (
+    driverId: string,
+    driverName: string,
+    targetVehicleIds: string[],
+    logChanges: boolean
+  ) => {
+    const currentlyAssignedIds = vehicles
+      .filter((v) => v.driverId === driverId)
+      .map((v) => v.id);
+
+    const targetSet = new Set(targetVehicleIds);
+    const currentSet = new Set(currentlyAssignedIds);
+
+    const toAssign = targetVehicleIds.filter((vid) => !currentSet.has(vid));
+    const toUnassign = currentlyAssignedIds.filter((vid) => !targetSet.has(vid));
+
+    for (const vid of toAssign) {
+      const { error } = await db
+        .from('vehicles')
+        .update({ driverId })
+        .eq('id', vid);
+      if (error) throw error;
+    }
+
+    for (const vid of toUnassign) {
+      const { error } = await db
+        .from('vehicles')
+        .update({ driverId: null })
+        .eq('id', vid);
+      if (error) throw error;
+    }
+
+    if (logChanges && user && (toAssign.length > 0 || toUnassign.length > 0)) {
+      const assignedPlates = vehicles
+        .filter((v) => targetSet.has(v.id))
+        .map((v) => v.plateNumber);
+
+      await db.from('logs').insert([
+        {
+          positionIndex: 0,
+          tireSerialNumber: 'N/A',
+          action: 'update',
+          techId: user.id,
+          techName: profile?.name || user.email?.split('@')[0] || 'مدير',
+          driverId,
+          driverName,
+          timestamp: new Date().toISOString(),
+          notes:
+            assignedPlates.length > 0
+              ? `تحديث المركبات المعينة للسائق ${driverName} (${assignedPlates.length}): ${assignedPlates.join('، ')}`
+              : `إلغاء تعيين جميع المركبات عن السائق ${driverName}`,
+        },
+      ]);
+    }
+  };
+
+  const handleSaveVehicleAssignments = async () => {
+    if (!assigningDriver || !canAssignVehicles || isSavingAssignments) return;
+    setIsSavingAssignments(true);
+    setAssignError('');
+    try {
+      await syncDriverVehicleAssignments(
+        assigningDriver.id,
+        assigningDriver.name,
+        selectedVehicleIds,
+        true
+      );
+      await fetchDrivers();
+      setAssigningDriver(null);
+      setSelectedVehicleIds([]);
+      setVehicleSearchQuery('');
+    } catch (error: any) {
+      console.error('Error updating driver vehicles:', error);
+      setAssignError(error.message || 'حدث خطأ أثناء تحديث تعيين المركبات');
+    } finally {
+      setIsSavingAssignments(false);
+    }
   };
 
   const handleSaveDriver = async (e: React.FormEvent) => {
@@ -201,7 +330,12 @@ export default function Drivers() {
 
         if (updateError) throw updateError;
 
+        await syncDriverVehicleAssignments(editingDriver.id, trimmedName, formVehicleIds, false);
+
         if (user) {
+          const assignedPlates = vehicles
+            .filter((v) => formVehicleIds.includes(v.id))
+            .map((v) => v.plateNumber);
           const logEntry: any = {
             positionIndex: 0,
             tireSerialNumber: 'N/A',
@@ -214,6 +348,8 @@ export default function Drivers() {
             notes:
               editingDriver.name !== trimmedName
                 ? `تعديل بيانات السائق: ${editingDriver.name} ← ${trimmedName}`
+                : assignedPlates.length > 0
+                ? `تعديل بيانات السائق: ${trimmedName} (المركبات: ${assignedPlates.join('، ')})`
                 : `تعديل بيانات السائق: ${trimmedName}`,
           };
 
@@ -239,17 +375,28 @@ export default function Drivers() {
           throw new Error('فشل حفظ بيانات السائق');
         }
 
+        const createdDriverId = insertedDrivers[0].id;
+        if (formVehicleIds.length > 0) {
+          await syncDriverVehicleAssignments(createdDriverId, trimmedName, formVehicleIds, false);
+        }
+
         if (user) {
+          const assignedPlates = vehicles
+            .filter((v) => formVehicleIds.includes(v.id))
+            .map((v) => v.plateNumber);
           const logEntry: any = {
             positionIndex: 0,
             tireSerialNumber: 'N/A',
             action: 'add',
             techId: user.id,
             techName: profile?.name || user.email?.split('@')[0] || 'مدير',
-            driverId: insertedDrivers[0].id,
+            driverId: createdDriverId,
             driverName: trimmedName,
             timestamp: new Date().toISOString(),
-            notes: `إضافة سائق جديد: ${trimmedName}`,
+            notes:
+              assignedPlates.length > 0
+                ? `إضافة سائق جديد: ${trimmedName} وتعيينه على: ${assignedPlates.join('، ')}`
+                : `إضافة سائق جديد: ${trimmedName}`,
           };
 
           const { error: logError } = await db.from('logs').insert([logEntry]);
@@ -263,6 +410,8 @@ export default function Drivers() {
       setNewPhone('');
       setNewLicenseNumber('');
       setNewNotes('');
+      setFormVehicleIds([]);
+      setFormVehicleSearch('');
       setIsAddModalOpen(false);
     } catch (error: any) {
       console.error('Error saving driver:', error);
@@ -338,7 +487,7 @@ export default function Drivers() {
         <Search className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
         <input
           type="text"
-          placeholder="البحث باسم السائق أو رقم الهاتف أو رقم الرخصة..."
+          placeholder="البحث باسم السائق أو رقم الهاتف أو رقم الرخصة أو لوحة المركبة..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="w-full pr-12 pl-4 py-4 bg-white border border-slate-200 rounded-[1.5rem] focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all shadow-sm text-sm"
@@ -441,21 +590,46 @@ export default function Drivers() {
                   </div>
                 </div>
 
-                <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-                  {assignedVehicles.length > 0 ? (
-                    assignedVehicles.map((vehicle) => (
+                <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                      {assignedVehicles.length > 0
+                        ? `المركبات المعينة (${assignedVehicles.length})`
+                        : 'المركبات المعينة'}
+                    </span>
+                    {canAssignVehicles && (
                       <button
-                        key={vehicle.id}
-                        onClick={() => navigate(`/vehicle/${vehicle.id}`)}
-                        className="text-xs font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1.5 transition-colors"
+                        type="button"
+                        onClick={() => openAssignVehiclesModal(driver)}
+                        className="text-xs font-bold text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
                       >
-                        <Truck className="w-3.5 h-3.5" />
-                        <span>المركبة: {vehicle.plateNumber}</span>
-                        <ExternalLink className="w-3 h-3" />
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>{assignedVehicles.length > 0 ? 'إدارة المركبات' : 'تعيين مركبات'}</span>
                       </button>
-                    ))
+                    )}
+                  </div>
+
+                  {assignedVehicles.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {assignedVehicles.map((vehicle) => {
+                        const typeMeta = getVehicleTypeMeta(vehicle.type);
+                        return (
+                          <button
+                            key={vehicle.id}
+                            type="button"
+                            onClick={() => navigate(`/vehicle/${vehicle.id}`)}
+                            className="text-xs font-bold text-indigo-700 bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition-colors"
+                          >
+                            <Truck className="w-3.5 h-3.5 shrink-0" />
+                            <span>{vehicle.plateNumber}</span>
+                            <span className="text-[10px] font-medium text-slate-400">· {typeMeta.shortLabel}</span>
+                            <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
+                          </button>
+                        );
+                      })}
+                    </div>
                   ) : (
-                    <span className="text-xs text-slate-400 font-medium">غير معين على مركبة حالياً</span>
+                    <span className="block text-xs text-slate-400 font-medium">غير معين على أي مركبة حالياً</span>
                   )}
                 </div>
               </motion.div>
@@ -529,10 +703,10 @@ export default function Drivers() {
               initial={{ opacity: 0, scale: 0.9, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              className="bg-white rounded-[2.5rem] w-full max-w-lg shadow-2xl relative z-10 overflow-hidden"
+              className="bg-white rounded-[2.5rem] w-full max-w-lg shadow-2xl relative z-10 overflow-hidden max-h-[90vh] flex flex-col"
               dir="rtl"
             >
-              <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+              <div className="p-8 border-b border-slate-100 flex items-center justify-between bg-slate-50/50 shrink-0">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white">
                     {editingDriver ? <Pencil className="w-5 h-5" /> : <UserPlus className="w-5 h-5" />}
@@ -543,8 +717,8 @@ export default function Drivers() {
                     </h2>
                     <p className="text-xs text-slate-500">
                       {editingDriver
-                        ? 'تحديث الاسم، رقم الهاتف، رقم الرخصة أو الملاحظات'
-                        : 'يُضاف السائق للسجل التشغيلي فقط بدون حساب دخول'}
+                        ? 'تحديث بيانات السائق والمركبات المعينة له'
+                        : 'يُضاف السائق للسجل التشغيلي مع إمكانية تعيينه على أكثر من مركبة'}
                     </p>
                   </div>
                 </div>
@@ -557,7 +731,7 @@ export default function Drivers() {
                 </button>
               </div>
 
-              <form onSubmit={handleSaveDriver} className="p-8 space-y-5">
+              <form onSubmit={handleSaveDriver} className="p-8 space-y-5 overflow-y-auto">
                 {formError && (
                   <div className="p-4 bg-red-50 text-red-600 rounded-2xl text-sm flex items-center gap-2 border border-red-100">
                     <ShieldAlert className="w-5 h-5 shrink-0" />
@@ -622,6 +796,92 @@ export default function Drivers() {
                       />
                     </div>
                   </div>
+
+                  {vehicles.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <div className="flex items-center justify-between gap-2 mr-2">
+                        <label className="text-xs font-bold text-slate-500">
+                          المركبات المعينة (يمكن اختيار أكثر من مركبة)
+                        </label>
+                        {formVehicleIds.length > 0 && (
+                          <span className="text-[11px] font-bold text-indigo-600 tabular-nums">
+                            محدد: {formVehicleIds.length}
+                          </span>
+                        )}
+                      </div>
+                      {vehicles.length > 5 && (
+                        <div className="relative">
+                          <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                          <input
+                            type="text"
+                            placeholder="بحث برقم اللوحة أو الماركة..."
+                            value={formVehicleSearch}
+                            onChange={(e) => setFormVehicleSearch(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl pr-9 pl-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                          />
+                        </div>
+                      )}
+                      <div className="max-h-40 overflow-y-auto space-y-1.5 p-2 bg-slate-50 border border-slate-200/80 rounded-2xl">
+                        {vehicles
+                          .filter((v) => {
+                            const q = formVehicleSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            const typeMeta = getVehicleTypeMeta(v.type);
+                            return (
+                              v.plateNumber?.toLowerCase().includes(q) ||
+                              v.brand?.toLowerCase().includes(q) ||
+                              typeMeta.label.toLowerCase().includes(q)
+                            );
+                          })
+                          .map((v) => {
+                            const checked = formVehicleIds.includes(v.id);
+                            const typeMeta = getVehicleTypeMeta(v.type);
+                            const otherDriver =
+                              v.driverId && v.driverId !== editingDriver?.id
+                                ? driversById[v.driverId]
+                                : null;
+                            return (
+                              <button
+                                key={v.id}
+                                type="button"
+                                onClick={() => toggleVehicleSelection(v.id, setFormVehicleIds)}
+                                className={`w-full px-3 py-2.5 rounded-xl border text-right flex items-center gap-2.5 transition-all ${
+                                  checked
+                                    ? 'bg-indigo-50 border-indigo-300 text-slate-900'
+                                    : 'bg-white border-slate-200/80 text-slate-700 hover:border-indigo-200'
+                                }`}
+                              >
+                                <span
+                                  className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                                    checked
+                                      ? 'bg-indigo-600 border-indigo-600 text-white'
+                                      : 'bg-white border-slate-300'
+                                  }`}
+                                >
+                                  {checked && <Check className="w-3.5 h-3.5" />}
+                                </span>
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-bold text-xs text-slate-900 truncate">
+                                      {v.plateNumber}
+                                    </span>
+                                    <span className="text-[10px] text-slate-500 truncate">
+                                      · {typeMeta.shortLabel}
+                                      {v.brand ? ` (${v.brand})` : ''}
+                                    </span>
+                                  </div>
+                                  {otherDriver && (
+                                    <p className="text-[10px] text-amber-600 font-medium truncate mt-0.5">
+                                      معيّنة حالياً للسائق: {otherDriver.name}
+                                    </p>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="pt-2">
@@ -638,6 +898,181 @@ export default function Drivers() {
                   </button>
                 </div>
               </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Multi-Vehicle Assignment Modal */}
+      <AnimatePresence>
+        {assigningDriver && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={closeAssignVehiclesModal}
+              className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 16 }}
+              className="bg-white rounded-[2.5rem] w-full max-w-lg shadow-2xl relative z-10 overflow-hidden max-h-[88vh] flex flex-col"
+              dir="rtl"
+            >
+              <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-slate-50/60 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 bg-indigo-600 rounded-2xl flex items-center justify-center text-white shrink-0">
+                    <Truck className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-bold text-slate-900 truncate">
+                      تعيين المركبات للسائق
+                    </h2>
+                    <p className="text-xs text-slate-500 truncate">
+                      {assigningDriver.name} · يمكنك اختيار أكثر من مركبة أو مقطورة
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeAssignVehiclesModal}
+                  className="p-2 hover:bg-slate-200 rounded-full transition-colors text-slate-400 shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 overflow-y-auto flex-1">
+                {assignError && (
+                  <div className="p-3.5 bg-red-50 text-red-600 rounded-2xl text-xs font-semibold flex items-center gap-2 border border-red-100">
+                    <ShieldAlert className="w-4 h-4 shrink-0" />
+                    <span>{assignError}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-3">
+                  <div className="relative flex-1">
+                    <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="ابحث برقم اللوحة أو الماركة أو النوع..."
+                      value={vehicleSearchQuery}
+                      onChange={(e) => setVehicleSearchQuery(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pr-10 pl-3 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  {selectedVehicleIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedVehicleIds([])}
+                      className="text-xs font-bold text-rose-600 hover:bg-rose-50 px-3 py-2 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                    >
+                      إلغاء الكل
+                    </button>
+                  )}
+                </div>
+
+                {vehicles.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400 text-sm font-medium">
+                    لا توجد مركبات مسجلة حالياً
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {vehicles
+                      .filter((v) => {
+                        const q = vehicleSearchQuery.trim().toLowerCase();
+                        if (!q) return true;
+                        const typeMeta = getVehicleTypeMeta(v.type);
+                        return (
+                          v.plateNumber?.toLowerCase().includes(q) ||
+                          v.brand?.toLowerCase().includes(q) ||
+                          typeMeta.label.toLowerCase().includes(q) ||
+                          typeMeta.shortLabel.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((v) => {
+                        const checked = selectedVehicleIds.includes(v.id);
+                        const typeMeta = getVehicleTypeMeta(v.type);
+                        const otherDriver =
+                          v.driverId && v.driverId !== assigningDriver.id
+                            ? driversById[v.driverId]
+                            : null;
+
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => toggleVehicleSelection(v.id, setSelectedVehicleIds)}
+                            className={`w-full p-3.5 rounded-2xl border text-right flex items-center gap-3 transition-all ${
+                              checked
+                                ? 'bg-indigo-50 border-indigo-300 ring-2 ring-indigo-500/10'
+                                : 'bg-white border-slate-200 hover:border-indigo-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span
+                              className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                                checked
+                                  ? 'bg-indigo-600 border-indigo-600 text-white'
+                                  : 'bg-white border-slate-300'
+                              }`}
+                            >
+                              {checked && <Check className="w-3.5 h-3.5" />}
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-sm text-slate-900 truncate">
+                                  {v.plateNumber}
+                                </span>
+                                <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                                  {typeMeta.shortLabel}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
+                                {v.brand && <span className="font-medium text-slate-600">{v.brand}</span>}
+                                {v.brand && <span aria-hidden="true">·</span>}
+                                {otherDriver ? (
+                                  <span className="text-amber-600 font-semibold truncate">
+                                    معيّنة حالياً للسائق: {otherDriver.name}
+                                  </span>
+                                ) : v.driverId === assigningDriver.id ? (
+                                  <span className="text-indigo-600 font-semibold">معيّنة لهذا السائق</span>
+                                ) : (
+                                  <span className="text-slate-400">بدون سائق</span>
+                                )}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-3 shrink-0">
+                <span className="text-xs font-bold text-slate-600 tabular-nums">
+                  المحدد: {selectedVehicleIds.length} مركبة
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={closeAssignVehiclesModal}
+                    disabled={isSavingAssignments}
+                    className="px-4 py-2.5 rounded-xl font-bold text-sm border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition-colors"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveVehicleAssignments}
+                    disabled={isSavingAssignments}
+                    className="px-5 py-2.5 rounded-xl font-bold text-sm bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white shadow-lg shadow-indigo-600/20 transition-all"
+                  >
+                    {isSavingAssignments ? 'جاري الحفظ...' : 'حفظ التعيين'}
+                  </button>
+                </div>
+              </div>
             </motion.div>
           </div>
         )}
