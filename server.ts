@@ -2020,6 +2020,522 @@ app.post('/api/tires/:id/scrap', requireAuth, async (req: AuthRequest, res) => {
 });
 
 // ==========================================
+// ADMIN ONLY: EDIT STOCK TIRE DETAILS
+// ==========================================
+app.patch('/api/tires/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || req.dbUser.role !== 'admin') {
+      return res.status(403).json({
+        data: null,
+        error: 'صلاحيات المسؤول مطلوبة لتعديل بيانات العجلة في المخزن',
+      });
+    }
+
+    const tireId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!tireId) {
+      return res.status(400).json({ data: null, error: 'معرف العجلة غير صالح' });
+    }
+
+    const { serialNumber, brand, size, condition } = req.body || {};
+    const cleanSerial = typeof serialNumber === 'string' ? serialNumber.trim().slice(0, 100) : '';
+    const cleanBrand = typeof brand === 'string' ? brand.trim().slice(0, 100) : '';
+    const cleanSize = typeof size === 'string' ? size.trim().slice(0, 100) : '';
+    const cleanCondition = typeof condition === 'string' ? condition.trim() : '';
+
+    if (!cleanSerial) {
+      return res.status(400).json({ data: null, error: 'يرجى إدخال الرقم التسلسلي للعجلة' });
+    }
+    if (!cleanBrand) {
+      return res.status(400).json({ data: null, error: 'يرجى إدخال ماركة العجلة' });
+    }
+    if (!cleanSize) {
+      return res.status(400).json({ data: null, error: 'يرجى إدخال مقاس العجلة' });
+    }
+    if (cleanCondition && !ALLOWED_TIRE_CONDITIONS.has(cleanCondition)) {
+      return res.status(400).json({ data: null, error: 'حالة العجلة المحددة غير صالحة' });
+    }
+
+    const db = getDb();
+    const [existingTire] = await db.select().from(tires).where(eq(tires.id, tireId)).limit(1);
+    if (!existingTire) {
+      return res.status(404).json({ data: null, error: 'العجلة المطلوبة غير موجودة' });
+    }
+
+    if (existingTire.status !== 'stock') {
+      const statusLabel = existingTire.status === 'mounted' ? 'مركبة على مركبة' : 'متلفة';
+      return res.status(409).json({
+        data: null,
+        error: `لا يمكن تعديل هذه العجلة من المخزن لأنها ${statusLabel} حالياً`,
+      });
+    }
+
+    const otherTires = await db
+      .select({ id: tires.id, serialNumber: tires.serialNumber })
+      .from(tires)
+      .where(ne(tires.id, tireId));
+
+    const lowerSerial = cleanSerial.toLowerCase();
+    if (otherTires.some((t) => String(t.serialNumber || '').trim().toLowerCase() === lowerSerial)) {
+      return res.status(409).json({
+        data: null,
+        error: `الرقم التسلسلي "${cleanSerial}" مسجل مسبقاً لعجلة أخرى`,
+      });
+    }
+
+    const nextCondition = cleanCondition || existingTire.condition || 'new';
+    const changes: string[] = [];
+    if (existingTire.serialNumber !== cleanSerial) {
+      changes.push(`الرقم التسلسلي: ${existingTire.serialNumber} ← ${cleanSerial}`);
+    }
+    if (existingTire.brand !== cleanBrand) {
+      changes.push(`الماركة: ${existingTire.brand} ← ${cleanBrand}`);
+    }
+    if (existingTire.size !== cleanSize) {
+      changes.push(`المقاس: ${existingTire.size} ← ${cleanSize}`);
+    }
+    if ((existingTire.condition || 'new') !== nextCondition) {
+      changes.push(`الحالة: ${existingTire.condition || 'new'} ← ${nextCondition}`);
+    }
+
+    if (changes.length === 0) {
+      return res.json({ data: existingTire, error: null });
+    }
+
+    const adminUid = req.dbUser.uid;
+    const adminName = req.dbUser.name || req.dbUser.email || 'مسؤول';
+    const now = new Date();
+
+    const updatedTire = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(tires)
+        .set({
+          serialNumber: cleanSerial,
+          brand: cleanBrand,
+          size: cleanSize,
+          condition: nextCondition,
+        })
+        .where(eq(tires.id, tireId))
+        .returning();
+
+      if (existingTire.receivingVoucherId) {
+        await tx
+          .update(receivingVoucherItems)
+          .set({
+            serialNumber: cleanSerial,
+            brand: cleanBrand,
+            size: cleanSize,
+            condition: nextCondition,
+          })
+          .where(eq(receivingVoucherItems.tireId, tireId));
+      }
+
+      await tx.insert(logs).values({
+        id: crypto.randomUUID(),
+        vehicleId: null,
+        positionIndex: 0,
+        tireId: row.id,
+        tireSerialNumber: row.serialNumber,
+        action: 'update',
+        techId: adminUid,
+        techName: adminName,
+        driverId: null,
+        driverName: null,
+        timestamp: now,
+        notes: `تعديل بيانات عجلة في المخزن بواسطة المسؤول (${changes.join(' | ')})`,
+        createdAt: now,
+      });
+
+      return row;
+    });
+
+    dbEventEmitter.emit('db_changes', { table: 'tires', event: 'UPDATE' });
+    dbEventEmitter.emit('db_changes', { table: 'logs', event: 'INSERT' });
+    if (existingTire.receivingVoucherId) {
+      dbEventEmitter.emit('db_changes', { table: 'receiving_voucher_items', event: 'UPDATE' });
+    }
+
+    return res.json({ data: updatedTire, error: null });
+  } catch (error: any) {
+    console.error('Failed to update stock tire:', error);
+    return res.status(500).json({
+      data: null,
+      error: 'حدث خطأ أثناء تعديل بيانات العجلة',
+    });
+  }
+});
+
+// ==========================================
+// ADMIN ONLY: DELETE STOCK TIRE
+// ==========================================
+app.delete('/api/tires/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || req.dbUser.role !== 'admin') {
+      return res.status(403).json({
+        data: null,
+        error: 'صلاحيات المسؤول مطلوبة لحذف عجلة من المخزن',
+      });
+    }
+
+    const tireId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!tireId) {
+      return res.status(400).json({ data: null, error: 'معرف العجلة غير صالح' });
+    }
+
+    const db = getDb();
+    const [existingTire] = await db.select().from(tires).where(eq(tires.id, tireId)).limit(1);
+    if (!existingTire) {
+      return res.status(404).json({ data: null, error: 'العجلة المطلوبة غير موجودة' });
+    }
+
+    if (existingTire.status !== 'stock') {
+      const statusLabel = existingTire.status === 'mounted' ? 'مركبة على مركبة' : 'متلفة';
+      return res.status(409).json({
+        data: null,
+        error: `لا يمكن حذف هذه العجلة لأنها ${statusLabel} حالياً. يمكن حذف العجلات الموجودة في المخزن فقط.`,
+      });
+    }
+
+    const adminUid = req.dbUser.uid;
+    const adminName = req.dbUser.name || req.dbUser.email || 'مسؤول';
+    const now = new Date();
+    let affectedVoucherId: string | null = existingTire.receivingVoucherId || null;
+
+    await db.transaction(async (tx) => {
+      const linkedVoucherItems = await tx
+        .select({ id: receivingVoucherItems.id, voucherId: receivingVoucherItems.voucherId })
+        .from(receivingVoucherItems)
+        .where(eq(receivingVoucherItems.tireId, tireId));
+
+      if (linkedVoucherItems.length > 0) {
+        affectedVoucherId = linkedVoucherItems[0].voucherId;
+        await tx
+          .delete(receivingVoucherItems)
+          .where(eq(receivingVoucherItems.tireId, tireId));
+
+        const remainingItems = await tx
+          .select({ id: receivingVoucherItems.id })
+          .from(receivingVoucherItems)
+          .where(eq(receivingVoucherItems.voucherId, affectedVoucherId));
+
+        await tx
+          .update(receivingVouchers)
+          .set({ totalTires: remainingItems.length })
+          .where(eq(receivingVouchers.id, affectedVoucherId));
+      }
+
+      await tx.delete(tires).where(eq(tires.id, tireId));
+
+      await tx.insert(logs).values({
+        id: crypto.randomUUID(),
+        vehicleId: null,
+        positionIndex: 0,
+        tireId: existingTire.id,
+        tireSerialNumber: existingTire.serialNumber,
+        action: 'delete',
+        techId: adminUid,
+        techName: adminName,
+        driverId: null,
+        driverName: null,
+        timestamp: now,
+        notes: `حذف العجلة #${existingTire.serialNumber} (${existingTire.brand || '-'} · ${existingTire.size || '-'}) نهائياً من المخزن بواسطة المسؤول`,
+        createdAt: now,
+      });
+    });
+
+    dbEventEmitter.emit('db_changes', { table: 'tires', event: 'DELETE' });
+    dbEventEmitter.emit('db_changes', { table: 'logs', event: 'INSERT' });
+    if (affectedVoucherId) {
+      dbEventEmitter.emit('db_changes', { table: 'receiving_vouchers', event: 'UPDATE' });
+      dbEventEmitter.emit('db_changes', { table: 'receiving_voucher_items', event: 'DELETE' });
+    }
+
+    return res.json({ data: { deletedId: tireId }, error: null });
+  } catch (error: any) {
+    console.error('Failed to delete stock tire:', error);
+    return res.status(500).json({
+      data: null,
+      error: 'حدث خطأ أثناء حذف العجلة من المخزن',
+    });
+  }
+});
+
+// ==========================================
+// ADMIN ONLY: CANCEL SCRAP (RETURN TO STOCK OR REINSTALL ON VEHICLE)
+// ==========================================
+app.post('/api/tires/:id/cancel-scrap', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || req.dbUser.role !== 'admin') {
+      return res.status(403).json({
+        data: null,
+        error: 'صلاحيات المسؤول مطلوبة لإلغاء إتلاف العجلة',
+      });
+    }
+
+    const tireId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!tireId) {
+      return res.status(400).json({ data: null, error: 'معرف العجلة غير صالح' });
+    }
+
+    const { destination, condition, vehicleId, positionIndex, mileageAtInstall, reason, timestamp } =
+      req.body || {};
+
+    if (destination !== 'stock' && destination !== 'mount') {
+      return res.status(400).json({
+        data: null,
+        error: 'يرجى اختيار وجهة إرجاع العجلة (المخزن أو إعادة التركيب على مركبة)',
+      });
+    }
+
+    const resolvedCondition =
+      typeof condition === 'string' && condition.trim() ? condition.trim() : 'used';
+    if (!ALLOWED_TIRE_CONDITIONS.has(resolvedCondition)) {
+      return res.status(400).json({ data: null, error: 'حالة العجلة المختارة غير صالحة' });
+    }
+
+    const cleanReason =
+      typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : null;
+
+    const eventDate = timestamp ? new Date(String(timestamp)) : new Date();
+    if (Number.isNaN(eventDate.getTime())) {
+      return res.status(400).json({ data: null, error: 'تاريخ العملية غير صالح' });
+    }
+
+    const conditionLabelsAr: Record<string, string> = {
+      new: 'جديدة',
+      used: 'مستعملة',
+      worn: 'متآكلة',
+      damaged: 'متضررة',
+    };
+    const conditionAr = conditionLabelsAr[resolvedCondition] || resolvedCondition;
+
+    const db = getDb();
+    const [tire] = await db.select().from(tires).where(eq(tires.id, tireId)).limit(1);
+    if (!tire) {
+      return res.status(404).json({ data: null, error: 'العجلة المطلوبة غير موجودة' });
+    }
+
+    if (tire.status !== 'scrap') {
+      return res.status(400).json({
+        data: null,
+        error: 'هذه العجلة ليست في حالة إتلاف حالياً',
+      });
+    }
+
+    const adminUid = req.dbUser.uid;
+    const adminName = req.dbUser.name || req.dbUser.email || 'مسؤول';
+    const now = new Date();
+
+    if (destination === 'stock') {
+      const noteText = `إلغاء إتلاف العجلة #${tire.serialNumber} وإرجاعها إلى المخزن (الحالة: ${conditionAr})${
+        cleanReason ? ` — ${cleanReason}` : ''
+      }`;
+
+      const updatedTire = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(tires)
+          .set({
+            status: 'stock',
+            condition: resolvedCondition,
+            currentVehicleId: null,
+            currentPosition: null,
+            scrapReason: null,
+            scrappedAt: null,
+            scrapImageUrl: null,
+          })
+          .where(eq(tires.id, tire.id))
+          .returning();
+
+        await tx.insert(logs).values({
+          id: crypto.randomUUID(),
+          vehicleId: null,
+          positionIndex: 0,
+          tireId: tire.id,
+          tireSerialNumber: tire.serialNumber,
+          action: 'update',
+          techId: adminUid,
+          techName: adminName,
+          driverId: null,
+          driverName: null,
+          timestamp: eventDate,
+          notes: noteText,
+          createdAt: now,
+        });
+
+        return row;
+      });
+
+      dbEventEmitter.emit('db_changes', { table: 'tires', event: 'UPDATE' });
+      dbEventEmitter.emit('db_changes', { table: 'logs', event: 'INSERT' });
+
+      return res.json({
+        data: { tire: updatedTire, destination: 'stock' },
+        error: null,
+      });
+    }
+
+    // destination === 'mount'
+    const cleanVehicleId = typeof vehicleId === 'string' ? vehicleId.trim() : '';
+    if (!cleanVehicleId) {
+      return res.status(400).json({
+        data: null,
+        error: 'يرجى اختيار المركبة المراد إعادة تركيب العجلة عليها',
+      });
+    }
+
+    const parsedPosition = Number(positionIndex);
+    if (!Number.isInteger(parsedPosition)) {
+      return res.status(400).json({
+        data: null,
+        error: 'يرجى اختيار موضع تركيب صالح للعجلة',
+      });
+    }
+
+    let parsedMileage: number | null = tire.mileageAtInstall ?? null;
+    if (mileageAtInstall !== undefined && mileageAtInstall !== null && mileageAtInstall !== '') {
+      const numMileage = Number(mileageAtInstall);
+      if (!Number.isFinite(numMileage) || numMileage < 0) {
+        return res.status(400).json({ data: null, error: 'قراءة العداد المدخلة غير صالحة' });
+      }
+      parsedMileage = Math.trunc(numMileage);
+    }
+
+    const [targetVehicle] = await db
+      .select()
+      .from(vehicles)
+      .where(eq(vehicles.id, cleanVehicleId))
+      .limit(1);
+
+    if (!targetVehicle) {
+      return res.status(404).json({ data: null, error: 'المركبة المختارة غير موجودة' });
+    }
+
+    if (!isValidVehiclePosition(targetVehicle.layoutType, parsedPosition)) {
+      return res.status(400).json({
+        data: null,
+        error: 'الموضع المختار غير صالح لمخطط هذه المركبة',
+      });
+    }
+
+    const [occupant] = await db
+      .select({ id: tires.id, serialNumber: tires.serialNumber })
+      .from(tires)
+      .where(
+        and(
+          eq(tires.currentVehicleId, targetVehicle.id),
+          eq(tires.status, 'mounted'),
+          eq(tires.currentPosition, parsedPosition)
+        )
+      )
+      .limit(1);
+
+    if (occupant) {
+      return res.status(409).json({
+        data: null,
+        error: `الموضع المختار مشغول حالياً بالعجلة #${occupant.serialNumber}. يرجى اختيار موضع فارغ.`,
+      });
+    }
+
+    let driverId: string | null = null;
+    let driverName: string | null = null;
+    if (targetVehicle.driverId) {
+      const [dr] = await db
+        .select({ id: drivers.id, name: drivers.name })
+        .from(drivers)
+        .where(eq(drivers.id, targetVehicle.driverId))
+        .limit(1);
+      if (dr) {
+        driverId = dr.id;
+        driverName = dr.name;
+      }
+    }
+
+    const posLabel = formatTirePosition(parsedPosition);
+    const noteText = `إلغاء إتلاف العجلة #${tire.serialNumber} وإعادة تركيبها على المركبة ${targetVehicle.plateNumber} (${posLabel} — الحالة: ${conditionAr})${
+      cleanReason ? ` — ${cleanReason}` : ''
+    }`;
+
+    const updatedTire = await db.transaction(async (tx) => {
+      // Re-verify slot inside transaction to prevent race conditions
+      const [slotCheck] = await tx
+        .select({ id: tires.id, serialNumber: tires.serialNumber })
+        .from(tires)
+        .where(
+          and(
+            eq(tires.currentVehicleId, targetVehicle.id),
+            eq(tires.status, 'mounted'),
+            eq(tires.currentPosition, parsedPosition)
+          )
+        )
+        .limit(1);
+
+      if (slotCheck) {
+        const conflictErr: any = new Error(
+          `الموضع المختار مشغول حالياً بالعجلة #${slotCheck.serialNumber}. يرجى اختيار موضع فارغ.`
+        );
+        conflictErr.statusCode = 409;
+        throw conflictErr;
+      }
+
+      const [row] = await tx
+        .update(tires)
+        .set({
+          status: 'mounted',
+          condition: resolvedCondition,
+          currentVehicleId: targetVehicle.id,
+          currentPosition: parsedPosition,
+          mileageAtInstall: parsedMileage,
+          scrapReason: null,
+          scrappedAt: null,
+          scrapImageUrl: null,
+        })
+        .where(eq(tires.id, tire.id))
+        .returning();
+
+      await tx.insert(logs).values({
+        id: crypto.randomUUID(),
+        vehicleId: targetVehicle.id,
+        positionIndex: parsedPosition,
+        tireId: tire.id,
+        tireSerialNumber: tire.serialNumber,
+        action: 'install',
+        techId: adminUid,
+        techName: adminName,
+        driverId,
+        driverName,
+        timestamp: eventDate,
+        notes: noteText,
+        createdAt: now,
+      });
+
+      return row;
+    });
+
+    dbEventEmitter.emit('db_changes', { table: 'tires', event: 'UPDATE' });
+    dbEventEmitter.emit('db_changes', { table: 'logs', event: 'INSERT' });
+
+    return res.json({
+      data: {
+        tire: updatedTire,
+        destination: 'mount',
+        vehicleId: targetVehicle.id,
+        vehiclePlate: targetVehicle.plateNumber,
+        positionIndex: parsedPosition,
+      },
+      error: null,
+    });
+  } catch (error: any) {
+    if (error?.statusCode === 409) {
+      return res.status(409).json({ data: null, error: error.message });
+    }
+    console.error('Failed to cancel tire scrap:', error);
+    return res.status(500).json({
+      data: null,
+      error: 'حدث خطأ أثناء إلغاء إتلاف العجلة',
+    });
+  }
+});
+
+// ==========================================
 // PROTECTED LOCAL POSTGRESQL QUERY ENDPOINT
 // ==========================================
 const ALLOWED_TABLES = new Set<TableName>([
@@ -2058,6 +2574,15 @@ app.post('/api/db/query', requireAuth, async (req: AuthRequest, res) => {
         return res.status(403).json({
           data: null,
           error: { message: 'صلاحيات المسؤول مطلوبة لتعديل أو حذف السجلات' },
+        });
+      }
+    }
+
+    if (table === 'tires' && action === 'delete') {
+      if (!isAdminUser) {
+        return res.status(403).json({
+          data: null,
+          error: { message: 'صلاحيات المسؤول مطلوبة لحذف العجلات' },
         });
       }
     }

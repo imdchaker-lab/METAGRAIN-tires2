@@ -4,15 +4,17 @@ import { db } from '../lib/dbClient';
 import { useAuth } from '../contexts/AuthContext';
 import { Tire, TireCondition, TireLog, Vehicle } from '../types';
 import { getTireConditionMeta } from '../constants/tireConditions';
-import { Trash2, Search, Disc, Clock, User, Truck, History, AlertOctagon, Camera, Eye, X } from 'lucide-react';
+import { formatTirePosition } from '../constants/vehicleLayouts';
+import { Trash2, Search, Disc, Clock, User, Truck, History, AlertOctagon, Camera, Eye, X, RotateCcw, CheckCircle2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import ImageLightboxModal from '../components/ImageLightboxModal';
 import ImageUploadField from '../components/ImageUploadField';
+import CancelScrapModal, { CancelScrapResult } from '../components/CancelScrapModal';
 
 export default function ScrapLog() {
   const navigate = useNavigate();
-  const { isTech } = useAuth();
+  const { isAdmin, isTech } = useAuth();
   const [scrappedTires, setScrappedTires] = useState<Tire[]>([]);
   const [scrapLogsByTireId, setScrapLogsByTireId] = useState<Record<string, TireLog>>({});
   const [vehiclesById, setVehiclesById] = useState<Record<string, Vehicle>>({});
@@ -26,6 +28,11 @@ export default function ScrapLog() {
   const [editingPhotoTire, setEditingPhotoTire] = useState<Tire | null>(null);
   const [draftPhotoUrl, setDraftPhotoUrl] = useState<string | null>(null);
   const [savingPhoto, setSavingPhoto] = useState(false);
+  const [cancelScrapTire, setCancelScrapTire] = useState<Tire | null>(null);
+  const [actionNotice, setActionNotice] = useState<{
+    message: string;
+    vehicleId?: string;
+  } | null>(null);
 
   const fetchScrapData = async () => {
     try {
@@ -177,6 +184,33 @@ export default function ScrapLog() {
         </div>
       </div>
 
+      {actionNotice && (
+        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-bold flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>{actionNotice.message}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {actionNotice.vehicleId && (
+              <button
+                type="button"
+                onClick={() => navigate(`/vehicle/${actionNotice.vehicleId}`)}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
+              >
+                عرض المركبة
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setActionNotice(null)}
+              className="p-1 text-emerald-600 hover:bg-emerald-100 rounded-lg transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Summary Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm flex items-center gap-4">
@@ -223,7 +257,7 @@ export default function ScrapLog() {
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">سبب / ملاحظات الإتلاف</th>
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">صورة العجلة التالفة</th>
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">تاريخ الإتلاف</th>
-                <th className="px-6 py-4 text-sm font-bold text-slate-700">السجل</th>
+                <th className="px-6 py-4 text-sm font-bold text-slate-700">الإجراءات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -348,13 +382,26 @@ export default function ScrapLog() {
                         </div>
                       </td>
                       <td className="px-6 py-4">
-                        <button
-                          onClick={() => navigate(`/tire/${tire.id}`)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-600 text-xs font-bold transition-colors"
-                        >
-                          <History className="w-3.5 h-3.5" />
-                          <span>التفاصيل</span>
-                        </button>
+                        <div className="flex items-center gap-2 whitespace-nowrap">
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setCancelScrapTire(tire)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition-colors"
+                              title="إلغاء الإتلاف وإرجاع العجلة للمخزن أو إعادة تركيبها"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>إلغاء الإتلاف</span>
+                            </button>
+                          )}
+                          <button
+                            onClick={() => navigate(`/tire/${tire.id}`)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-600 text-xs font-bold transition-colors"
+                          >
+                            <History className="w-3.5 h-3.5" />
+                            <span>التفاصيل</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -426,6 +473,22 @@ export default function ScrapLog() {
         title={lightboxImage?.title}
         subtitle={lightboxImage?.subtitle}
         onClose={() => setLightboxImage(null)}
+      />
+
+      <CancelScrapModal
+        tire={cancelScrapTire}
+        scrapLog={cancelScrapTire ? scrapLogsByTireId[cancelScrapTire.id] || null : null}
+        vehicles={Object.values(vehiclesById)}
+        onClose={() => setCancelScrapTire(null)}
+        onSuccess={(result: CancelScrapResult) => {
+          const serial = cancelScrapTire?.serialNumber || '';
+          const message =
+            result.destination === 'mount'
+              ? `تم إلغاء إتلاف العجلة #${serial} وإعادة تركيبها على المركبة ${result.vehiclePlate || ''} (${formatTirePosition(result.positionIndex, { short: true })})`
+              : `تم إلغاء إتلاف العجلة #${serial} وإرجاعها إلى المخزن بنجاح`;
+          setActionNotice({ message, vehicleId: result.vehicleId });
+          fetchScrapData();
+        }}
       />
     </div>
   );

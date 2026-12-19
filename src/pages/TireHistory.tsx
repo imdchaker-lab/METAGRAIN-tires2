@@ -5,11 +5,12 @@ import { Tire, TireCondition, TireLog, Vehicle } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
 import { formatTirePosition } from '../constants/vehicleLayouts';
-import { History, ArrowRight, Truck, Calendar, User, Disc, ChevronLeft, Search, Eye, Pencil } from 'lucide-react';
+import { History, ArrowRight, Truck, Calendar, User, Disc, ChevronLeft, Search, Eye, Pencil, RotateCcw } from 'lucide-react';
 import { motion } from 'motion/react';
 import { format } from 'date-fns';
 import ImageLightboxModal from '../components/ImageLightboxModal';
 import EditInstallDateModal, { EditInstallDateTarget } from '../components/EditInstallDateModal';
+import CancelScrapModal from '../components/CancelScrapModal';
 
 export default function TireHistory() {
   const { id } = useParams();
@@ -21,6 +22,7 @@ export default function TireHistory() {
   const [loading, setLoading] = useState(true);
   const [showScrapPhoto, setShowScrapPhoto] = useState(false);
   const [editInstallDateTarget, setEditInstallDateTarget] = useState<EditInstallDateTarget | null>(null);
+  const [showCancelScrapModal, setShowCancelScrapModal] = useState(false);
 
   const fetchData = useCallback(async () => {
     if (!id) return;
@@ -177,13 +179,25 @@ export default function TireHistory() {
           </div>
         </div>
 
-        <div className={cn(
-          "px-6 py-2 rounded-2xl font-bold text-sm shadow-sm border",
-          tire.status === 'mounted' ? "bg-emerald-50 text-emerald-700 border-emerald-100" :
-          tire.status === 'stock' ? "bg-blue-50 text-blue-700 border-blue-100" :
-          "bg-slate-50 text-slate-600 border-slate-100"
-        )}>
-          {tire.status === 'mounted' ? 'مركب حالياً' : tire.status === 'stock' ? 'في المخزن' : 'سكراب'}
+        <div className="flex items-center gap-3 flex-wrap">
+          {isAdmin && tire.status === 'scrap' && (
+            <button
+              type="button"
+              onClick={() => setShowCancelScrapModal(true)}
+              className="px-4 py-2 rounded-2xl font-bold text-sm bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20 flex items-center gap-2 transition-colors"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>إلغاء الإتلاف</span>
+            </button>
+          )}
+          <div className={cn(
+            "px-6 py-2 rounded-2xl font-bold text-sm shadow-sm border",
+            tire.status === 'mounted' ? "bg-emerald-50 text-emerald-700 border-emerald-100" :
+            tire.status === 'stock' ? "bg-blue-50 text-blue-700 border-blue-100" :
+            "bg-rose-50 text-rose-700 border-rose-200"
+          )}>
+            {tire.status === 'mounted' ? 'مركب حالياً' : tire.status === 'stock' ? 'في المخزن' : 'متلف (سكراب)'}
+          </div>
         </div>
       </div>
 
@@ -439,6 +453,15 @@ export default function TireHistory() {
         target={editInstallDateTarget}
         onClose={() => setEditInstallDateTarget(null)}
         onSaved={fetchData}
+      />
+      <CancelScrapModal
+        tire={showCancelScrapModal && tire.status === 'scrap' ? tire : null}
+        scrapLog={logs.find((l) => l.action === 'scrap') || null}
+        onClose={() => setShowCancelScrapModal(false)}
+        onSuccess={() => {
+          setShowCancelScrapModal(false);
+          fetchData();
+        }}
       />
     </div>
   );

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import React from 'react';
 import { db } from '../lib/dbClient';
 import { Tire, TireCondition, Vehicle } from '../types';
-import { Disc, Search, Plus, Filter, PackageOpen, PackageCheck, X, Truck, ArrowLeft, History, Trash2, ScanBarcode, AlertTriangle } from 'lucide-react';
+import { Disc, Search, Plus, Filter, PackageOpen, PackageCheck, X, Truck, ArrowLeft, History, Trash2, ScanBarcode, AlertTriangle, Pencil, CheckCircle2, Flame } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
@@ -14,7 +14,7 @@ import BarcodeScannerModal from '../components/BarcodeScannerModal';
 import ImageUploadField from '../components/ImageUploadField';
 
 export default function Inventory() {
-  const { isTech, user, profile } = useAuth();
+  const { isAdmin, isTech, user, profile } = useAuth();
   const navigate = useNavigate();
   const [tires, setTires] = useState<Tire[]>([]);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
@@ -29,6 +29,18 @@ export default function Inventory() {
   const [scrapImageUrl, setScrapImageUrl] = useState<string | null>(null);
   const [vehicleSearch, setVehicleSearch] = useState('');
 
+  // Admin: Edit & Delete stock tire states
+  const [editingTire, setEditingTire] = useState<Tire | null>(null);
+  const [editSerialNumber, setEditSerialNumber] = useState('');
+  const [editBrand, setEditBrand] = useState('');
+  const [editSize, setEditSize] = useState('');
+  const [editCustomSize, setEditCustomSize] = useState('');
+  const [editCondition, setEditCondition] = useState<TireCondition>('new');
+  const [editFormError, setEditFormError] = useState<string | null>(null);
+  const [deletingTire, setDeletingTire] = useState<Tire | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+
   // New tire form state
   const [serialNumber, setSerialNumber] = useState('');
   const [brand, setBrand] = useState('');
@@ -36,7 +48,7 @@ export default function Inventory() {
   const [customSize, setCustomSize] = useState('');
   const [addFormError, setAddFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isBarcodeScannerOpen, setIsBarcodeScannerOpen] = useState(false);
+  const [barcodeScannerTarget, setBarcodeScannerTarget] = useState<'add' | 'edit' | null>(null);
 
   const extraExistingSizes = useMemo(() => {
     const standardSet = new Set(ALL_TIRE_SIZES.map((s) => s.toLowerCase()));
@@ -272,6 +284,140 @@ export default function Inventory() {
     }
   };
 
+  const showTemporaryNotice = (message: string) => {
+    setActionNotice(message);
+    window.setTimeout(() => {
+      setActionNotice((prev) => (prev === message ? null : prev));
+    }, 4500);
+  };
+
+  const openEditTireModal = (tire: Tire) => {
+    if (!isAdmin) return;
+    setEditingTire(tire);
+    setEditSerialNumber(tire.serialNumber || '');
+    setEditBrand(tire.brand || '');
+    const currentSize = (tire.size || '').trim();
+    const knownSizes = new Set([
+      ...ALL_TIRE_SIZES.map((s) => s.toLowerCase()),
+      ...extraExistingSizes.map((s) => s.toLowerCase()),
+    ]);
+    if (!currentSize) {
+      setEditSize('');
+      setEditCustomSize('');
+    } else if (knownSizes.has(currentSize.toLowerCase())) {
+      const exactMatch =
+        ALL_TIRE_SIZES.find((s) => s.toLowerCase() === currentSize.toLowerCase()) ||
+        extraExistingSizes.find((s) => s.toLowerCase() === currentSize.toLowerCase()) ||
+        currentSize;
+      setEditSize(exactMatch);
+      setEditCustomSize('');
+    } else {
+      setEditSize(CUSTOM_TIRE_SIZE_VALUE);
+      setEditCustomSize(currentSize);
+    }
+    setEditCondition((tire.condition || 'new') as TireCondition);
+    setEditFormError(null);
+  };
+
+  const closeEditTireModal = () => {
+    if (isSubmitting) return;
+    setEditingTire(null);
+    setEditFormError(null);
+  };
+
+  const handleUpdateStockTire = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !editingTire || isSubmitting) return;
+
+    const trimmedSerial = editSerialNumber.trim();
+    const trimmedBrand = editBrand.trim();
+    const resolvedSize =
+      editSize === CUSTOM_TIRE_SIZE_VALUE ? editCustomSize.trim() : editSize.trim();
+
+    if (!trimmedSerial) {
+      setEditFormError('يرجى إدخال الرقم التسلسلي للعجلة');
+      return;
+    }
+    if (!trimmedBrand) {
+      setEditFormError('يرجى إدخال ماركة العجلة');
+      return;
+    }
+    if (!resolvedSize) {
+      setEditFormError(
+        editSize === CUSTOM_TIRE_SIZE_VALUE
+          ? 'يرجى كتابة المقاس المخصص للعجلة'
+          : 'يرجى اختيار مقاس العجلة'
+      );
+      return;
+    }
+
+    setEditFormError(null);
+    setIsSubmitting(true);
+    try {
+      const token = localStorage.getItem('auth_token') || '';
+      const res = await fetch(`/api/tires/${encodeURIComponent(editingTire.id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: token ? `Bearer ${token}` : '',
+        },
+        body: JSON.stringify({
+          serialNumber: trimmedSerial,
+          brand: trimmedBrand,
+          size: resolvedSize,
+          condition: editCondition,
+        }),
+      });
+
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setEditFormError(body?.error || 'فشل تعديل بيانات العجلة');
+        return;
+      }
+
+      setEditingTire(null);
+      await fetchData();
+      showTemporaryNotice(`تم تعديل بيانات العجلة #${trimmedSerial} بنجاح`);
+    } catch (error: any) {
+      console.error('Error updating stock tire:', error);
+      setEditFormError('حدث خطأ في الاتصال بالخادم أثناء التعديل');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteStockTire = async () => {
+    if (!isAdmin || !deletingTire || isSubmitting) return;
+
+    setDeleteError(null);
+    setIsSubmitting(true);
+    try {
+      const token = localStorage.getItem('auth_token') || '';
+      const res = await fetch(`/api/tires/${encodeURIComponent(deletingTire.id)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: token ? `Bearer ${token}` : '',
+        },
+      });
+
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDeleteError(body?.error || 'فشل حذف العجلة من المخزن');
+        return;
+      }
+
+      const deletedSerial = deletingTire.serialNumber;
+      setDeletingTire(null);
+      await fetchData();
+      showTemporaryNotice(`تم حذف العجلة #${deletedSerial} من المخزن بنجاح`);
+    } catch (error: any) {
+      console.error('Error deleting stock tire:', error);
+      setDeleteError('حدث خطأ في الاتصال بالخادم أثناء الحذف');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const filtered = tires.filter(t => {
     const matchesSearch =
       t.serialNumber?.toLowerCase().includes(search.toLowerCase()) ||
@@ -311,6 +457,22 @@ export default function Inventory() {
           </div>
         )}
       </div>
+
+      {actionNotice && (
+        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-bold flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>{actionNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="p-1 text-emerald-600 hover:bg-emerald-100 rounded-lg transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-col md:flex-row gap-4">
         <div className="relative flex-1">
@@ -418,14 +580,40 @@ export default function Inventory() {
                       setScrapReason('');
                       setScrapImageUrl(null);
                     }}
-                    className="px-3 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs rounded-xl border border-rose-100 transition-all flex items-center justify-center gap-1"
-                    title="إتلاف الإطار"
+                    className="px-3 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-700 font-bold text-xs rounded-xl border border-amber-200 transition-all flex items-center justify-center gap-1"
+                    title="نقل العجلة إلى سجل الإتلاف"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Flame className="w-4 h-4" />
                     <span>إتلاف</span>
                   </button>
                 )}
               </div>
+
+              {isAdmin && tire.status === 'stock' && (
+                <div className="flex gap-2 mt-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => openEditTireModal(tire)}
+                    className="flex-1 py-2 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl border border-indigo-100 transition-all flex items-center justify-center gap-1.5"
+                    title="تعديل بيانات العجلة (صلاحية المسؤول)"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>تعديل</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeletingTire(tire);
+                      setDeleteError(null);
+                    }}
+                    className="flex-1 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs rounded-xl border border-rose-100 transition-all flex items-center justify-center gap-1.5"
+                    title="حذف العجلة نهائياً من المخزن (صلاحية المسؤول)"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>حذف</span>
+                  </button>
+                </div>
+              )}
             </div>
             );
           })}
@@ -482,7 +670,7 @@ export default function Inventory() {
                     />
                     <button
                       type="button"
-                      onClick={() => setIsBarcodeScannerOpen(true)}
+                      onClick={() => setBarcodeScannerTarget('add')}
                       className="px-3.5 py-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-2xl font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                       title="مسح الرقم التسلسلي بالباركود"
                     >
@@ -732,13 +920,260 @@ export default function Inventory() {
         )}
       </AnimatePresence>
 
+      {/* Admin: Edit Stock Tire Modal */}
+      <AnimatePresence>
+        {editingTire && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={closeEditTireModal}
+              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 20 }}
+              className="relative w-full max-w-md bg-white rounded-[2.5rem] shadow-2xl p-8 max-h-[90vh] overflow-y-auto"
+              dir="rtl"
+            >
+              <div className="flex items-center justify-between mb-6">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white">
+                    <Pencil className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-slate-900">تعديل بيانات العجلة</h2>
+                    <p className="text-xs text-slate-500 font-mono">#{editingTire.serialNumber}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeEditTireModal}
+                  className="p-2 hover:bg-slate-100 rounded-full transition-colors"
+                >
+                  <X className="w-5 h-5 text-slate-400" />
+                </button>
+              </div>
+
+              <form onSubmit={handleUpdateStockTire} className="space-y-5">
+                {editFormError && (
+                  <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{editFormError}</span>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-500 mr-2">رقم التسلسل (Serial Number)</label>
+                  <div className="flex gap-2">
+                    <input
+                      required
+                      value={editSerialNumber}
+                      onChange={(e) => setEditSerialNumber(e.target.value)}
+                      className="flex-1 bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setBarcodeScannerTarget('edit')}
+                      className="px-3.5 py-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-2xl font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                      title="مسح الرقم التسلسلي بالباركود"
+                    >
+                      <ScanBarcode className="w-4 h-4" />
+                      <span>مسح</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-500 mr-2">الماركة (Brand)</label>
+                  <input
+                    required
+                    value={editBrand}
+                    onChange={(e) => setEditBrand(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-500 mr-2">المقاس (Size)</label>
+                  <select
+                    required
+                    value={editSize}
+                    onChange={(e) => {
+                      const nextValue = e.target.value;
+                      setEditSize(nextValue);
+                      setEditFormError(null);
+                      if (nextValue !== CUSTOM_TIRE_SIZE_VALUE) {
+                        setEditCustomSize('');
+                      }
+                    }}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-medium text-slate-800"
+                  >
+                    <option value="">اختر مقاس الإطار...</option>
+                    {TIRE_SIZE_GROUPS.map((group) => (
+                      <optgroup key={group.id} label={group.label}>
+                        {group.sizes.map((tireSize) => (
+                          <option key={tireSize} value={tireSize}>
+                            {tireSize}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                    {extraExistingSizes.length > 0 && (
+                      <optgroup label="مقاسات إضافية مسجلة في المخزن">
+                        {extraExistingSizes.map((tireSize) => (
+                          <option key={tireSize} value={tireSize}>
+                            {tireSize}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <option value={CUSTOM_TIRE_SIZE_VALUE}>أخرى (إضافة قياس يدوياً)</option>
+                  </select>
+                  {editSize === CUSTOM_TIRE_SIZE_VALUE && (
+                    <input
+                      type="text"
+                      required
+                      value={editCustomSize}
+                      onChange={(e) => {
+                        setEditCustomSize(e.target.value);
+                        setEditFormError(null);
+                      }}
+                      className="mt-2.5 w-full bg-white border border-slate-300 rounded-2xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-mono text-left"
+                      dir="ltr"
+                      placeholder="315/80 R22.5"
+                    />
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-500 mr-2">حالة العجلة</label>
+                  <select
+                    value={editCondition}
+                    onChange={(e) => setEditCondition(e.target.value as TireCondition)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all text-sm font-bold text-slate-700"
+                  >
+                    {TIRE_CONDITION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={closeEditTireModal}
+                    className="flex-1 py-3.5 rounded-2xl font-bold border border-slate-200 text-slate-600 hover:bg-slate-50 transition-all"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="flex-1 py-3.5 rounded-2xl font-bold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white transition-all shadow-lg shadow-indigo-600/20"
+                  >
+                    {isSubmitting ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Admin: Delete Stock Tire Confirmation Modal */}
+      <AnimatePresence>
+        {deletingTire && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => !isSubmitting && setDeletingTire(null)}
+              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 20 }}
+              className="relative w-full max-w-md bg-white rounded-[2.5rem] shadow-2xl p-8"
+              dir="rtl"
+            >
+              <div className="flex items-center justify-between mb-6">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-rose-600 rounded-xl flex items-center justify-center text-white">
+                    <Trash2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-slate-900">حذف العجلة نهائياً</h2>
+                    <p className="text-xs text-slate-500 font-mono">#{deletingTire.serialNumber}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => setDeletingTire(null)}
+                  className="p-2 hover:bg-slate-100 rounded-full transition-colors"
+                >
+                  <X className="w-5 h-5 text-slate-400" />
+                </button>
+              </div>
+
+              <div className="space-y-5">
+                {deleteError && (
+                  <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{deleteError}</span>
+                  </div>
+                )}
+
+                <div className="p-4 rounded-2xl bg-rose-50/70 border border-rose-100 text-sm text-slate-700 leading-relaxed">
+                  هل أنت متأكد من حذف العجلة{' '}
+                  <span className="font-mono font-black text-rose-700">#{deletingTire.serialNumber}</span>{' '}
+                  ({deletingTire.brand} · {deletingTire.size}) نهائياً من المخزن؟ لا يمكن التراجع عن هذا الإجراء، وسيتم توثيق عملية الحذف في سجل العمليات.
+                </div>
+
+                <div className="flex gap-3 pt-1">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => setDeletingTire(null)}
+                    className="flex-1 py-3.5 rounded-2xl font-bold border border-slate-200 text-slate-600 hover:bg-slate-50 transition-all"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleDeleteStockTire}
+                    className="flex-1 py-3.5 rounded-2xl font-bold bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white transition-all shadow-lg shadow-rose-600/20"
+                  >
+                    {isSubmitting ? 'جاري الحذف...' : 'تأكيد الحذف النهائي'}
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       <BarcodeScannerModal
-        isOpen={isBarcodeScannerOpen}
-        onClose={() => setIsBarcodeScannerOpen(false)}
+        isOpen={barcodeScannerTarget !== null}
+        onClose={() => setBarcodeScannerTarget(null)}
         title="مسح الرقم التسلسلي للإطار"
-        subtitle="امسح باركود الإطار لإدراج رقمه التسلسلي تلقائياً في المخزن"
+        subtitle="امسح باركود الإطار لإدراج رقمه التسلسلي تلقائياً"
         onScan={(code) => {
-          setSerialNumber(code);
+          if (barcodeScannerTarget === 'edit') {
+            setEditSerialNumber(code);
+          } else {
+            setSerialNumber(code);
+          }
+          setBarcodeScannerTarget(null);
         }}
       />
     </div>
