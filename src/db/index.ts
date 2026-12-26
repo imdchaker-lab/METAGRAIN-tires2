@@ -123,6 +123,24 @@ const SCHEMA_DDL = `
   ALTER TABLE "tires" ADD COLUMN IF NOT EXISTS "scrap_image_url" text;
   ALTER TABLE "tires" ADD COLUMN IF NOT EXISTS "receiving_voucher_id" text;
 
+  DO $$
+  BEGIN
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_indexes
+      WHERE schemaname = 'public' AND indexname = 'tires_serial_number_unique_idx'
+    ) THEN
+      IF NOT EXISTS (
+        SELECT 1
+        FROM "tires"
+        GROUP BY lower(btrim("serial_number"))
+        HAVING COUNT(*) > 1
+      ) THEN
+        CREATE UNIQUE INDEX "tires_serial_number_unique_idx"
+          ON "tires" (lower(btrim("serial_number")));
+      END IF;
+    END IF;
+  END $$;
+
   CREATE TABLE IF NOT EXISTS "receiving_vouchers" (
     "id" text PRIMARY KEY NOT NULL,
     "voucher_number" text NOT NULL UNIQUE,

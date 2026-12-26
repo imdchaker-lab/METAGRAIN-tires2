@@ -1,7 +1,27 @@
 import crypto from 'crypto';
-import { and, asc, desc, eq, inArray, ne, SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, sql, SQL } from 'drizzle-orm';
 import { getDb } from './index.ts';
 import { drivers, logs, receivingVoucherItems, receivingVouchers, tires, users, vehicles } from './schema.ts';
+import { MAX_SCRAP_IMAGES, parseImageUrls, serializeImageUrls } from '../lib/imageUrls.ts';
+
+export class RepositoryValidationError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = 'RepositoryValidationError';
+    this.statusCode = statusCode;
+  }
+}
+
+function describeTireStatus(status?: string | null): string {
+  if (status === 'mounted') return 'مركب على مركبة';
+  if (status === 'scrap') return 'في سجل الإتلاف';
+  return 'في المخزن';
+}
+
+function normalizeSerialKey(serial: unknown): string {
+  return String(serial ?? '').trim().toLowerCase();
+}
 
 export type TableName =
   | 'profiles'
@@ -224,6 +244,27 @@ const SAFE_UPLOAD_URL_REGEX = /^\/api\/uploads\/(voucher|scrap)_[a-f0-9-]{36}\.(
 
 function sanitizeUploadUrl(value: unknown, expectedCategory?: 'voucher' | 'scrap'): string | null {
   if (value === null || value === undefined || value === '') return null;
+
+  if (expectedCategory === 'scrap') {
+    const urls = parseImageUrls(value);
+    if (urls.length === 0) return null;
+    if (urls.length > MAX_SCRAP_IMAGES) {
+      throw new Error(`الحد الأقصى للصور المسموح بها هو ${MAX_SCRAP_IMAGES} صور`);
+    }
+    const validated: string[] = [];
+    for (const candidate of urls) {
+      const match = SAFE_UPLOAD_URL_REGEX.exec(candidate);
+      if (!match) {
+        throw new Error('رابط الصورة غير صالح');
+      }
+      if (match[1] !== 'scrap') {
+        throw new Error('فئة رابط الصورة غير مطابقة');
+      }
+      validated.push(candidate);
+    }
+    return serializeImageUrls(validated);
+  }
+
   const trimmed = String(value).trim();
   if (!trimmed) return null;
   const match = SAFE_UPLOAD_URL_REGEX.exec(trimmed);
@@ -278,9 +319,9 @@ function normalizeInsertPayload(table: TableName, item: any) {
   if (table === 'tires') {
     return {
       id: item.id || crypto.randomUUID(),
-      serialNumber: String(item.serialNumber || item.serial_number || ''),
-      brand: String(item.brand || ''),
-      size: String(item.size || ''),
+      serialNumber: String(item.serialNumber || item.serial_number || '').trim(),
+      brand: String(item.brand || '').trim(),
+      size: String(item.size || '').trim(),
       status: String(item.status || 'stock'),
       condition: String(item.condition || 'new'),
       currentVehicleId: item.currentVehicleId ?? item.current_vehicle_id ?? null,
@@ -375,7 +416,7 @@ function normalizeUpdatePayload(table: TableName, payload: any) {
     }
   } else if (table === 'tires') {
     if (payload.serialNumber !== undefined || payload.serial_number !== undefined) {
-      out.serialNumber = payload.serialNumber ?? payload.serial_number;
+      out.serialNumber = String(payload.serialNumber ?? payload.serial_number ?? '').trim();
     }
     if (payload.brand !== undefined) out.brand = payload.brand;
     if (payload.size !== undefined) out.size = payload.size;
@@ -460,6 +501,47 @@ export async function executeDbQuery(params: QueryParams) {
     if (action === 'insert') {
       const items = Array.isArray(payload) ? payload : [payload];
       const values = items.map((item) => normalizeInsertPayload(table, item));
+
+      if (table === 'tires') {
+        const seenBatch = new Set<string>();
+        const normalizedKeys: string[] = [];
+
+        for (const row of values as Array<{ serialNumber: string }>) {
+          const cleanSerial = String(row.serialNumber || '').trim();
+          if (!cleanSerial) {
+            throw new RepositoryValidationError('يرجى إدخال الرقم التسلسلي للإطار', 400);
+          }
+          const key = normalizeSerialKey(cleanSerial);
+          if (seenBatch.has(key)) {
+            throw new RepositoryValidationError(
+              `الرقم التسلسلي "${cleanSerial}" مكرر في نفس عملية الإضافة ولا يمكن تكراره`,
+              409
+            );
+          }
+          seenBatch.add(key);
+          normalizedKeys.push(key);
+        }
+
+        if (normalizedKeys.length > 0) {
+          const existing = await db
+            .select({
+              id: tires.id,
+              serialNumber: tires.serialNumber,
+              status: tires.status,
+            })
+            .from(tires)
+            .where(sql`lower(btrim(${tires.serialNumber})) IN (${sql.join(normalizedKeys.map((k) => sql`${k}`), sql`, `)})`);
+
+          if (existing.length > 0) {
+            const first = existing[0];
+            throw new RepositoryValidationError(
+              `الرقم التسلسلي "${first.serialNumber}" مسجل مسبقاً في قاعدة البيانات (${describeTireStatus(first.status)}) ولا يمكن إضافته مرة ثانية`,
+              409
+            );
+          }
+        }
+      }
+
       const inserted = (await db.insert(targetTable as any).values(values).returning()) as any[];
       const serialized = inserted.map((r: any) => serializeRow(table, r));
 
@@ -474,6 +556,47 @@ export async function executeDbQuery(params: QueryParams) {
       const updates = normalizeUpdatePayload(table, payload);
       if (Object.keys(updates).length === 0) {
         return { data: [], notFound: false };
+      }
+
+      if (table === 'tires' && updates.serialNumber !== undefined) {
+        const cleanSerial = String(updates.serialNumber || '').trim();
+        if (!cleanSerial) {
+          throw new RepositoryValidationError('يرجى إدخال الرقم التسلسلي للإطار', 400);
+        }
+        const key = normalizeSerialKey(cleanSerial);
+
+        let targetIds: string[] = [];
+        if (whereClause) {
+          const targetRows = await db
+            .select({ id: tires.id })
+            .from(tires)
+            .where(whereClause);
+          targetIds = targetRows.map((r) => r.id);
+        }
+
+        if (targetIds.length > 1) {
+          throw new RepositoryValidationError(
+            'لا يمكن تعيين نفس الرقم التسلسلي لأكثر من إطار واحد في قاعدة البيانات',
+            409
+          );
+        }
+
+        const matchingRows = await db
+          .select({
+            id: tires.id,
+            serialNumber: tires.serialNumber,
+            status: tires.status,
+          })
+          .from(tires)
+          .where(sql`lower(btrim(${tires.serialNumber})) = ${key}`);
+
+        const conflict = matchingRows.find((r) => !targetIds.includes(r.id));
+        if (conflict) {
+          throw new RepositoryValidationError(
+            `الرقم التسلسلي "${cleanSerial}" مسجل مسبقاً في قاعدة البيانات (${describeTireStatus(conflict.status)}) ولا يمكن تكراره`,
+            409
+          );
+        }
       }
 
       let query = db.update(targetTable as any).set(updates).$dynamic();
@@ -518,7 +641,18 @@ export async function executeDbQuery(params: QueryParams) {
     }
 
     throw new Error(`Unsupported action: ${action}`);
-  } catch (error) {
+  } catch (error: any) {
+    if (error instanceof RepositoryValidationError) {
+      throw error;
+    }
+    const pgCode = error?.code || error?.cause?.code;
+    const pgConstraint = error?.constraint || error?.cause?.constraint;
+    if (pgCode === '23505' && pgConstraint === 'tires_serial_number_unique_idx') {
+      throw new RepositoryValidationError(
+        'الرقم التسلسلي للإطار مسجل مسبقاً في قاعدة البيانات ولا يمكن إضافته مرة ثانية',
+        409
+      );
+    }
     console.error(`PostgreSQL query failed (${table}.${action}):`, error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }

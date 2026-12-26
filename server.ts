@@ -7,7 +7,7 @@ import { EventEmitter } from 'events';
 import dotenv from 'dotenv';
 import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { requireAuth, signAuthToken, AuthRequest } from './src/middleware/auth.ts';
-import { executeDbQuery, TableName } from './src/db/repository.ts';
+import { executeDbQuery, RepositoryValidationError, TableName } from './src/db/repository.ts';
 import {
   createNewDatabase,
   ensureLocalPostgresSchema,
@@ -21,6 +21,7 @@ import {
   isValidVehiclePosition,
   VEHICLE_LAYOUTS,
 } from './src/constants/vehicleLayouts.ts';
+import { MAX_SCRAP_IMAGES, parseImageUrls, serializeImageUrls } from './src/lib/imageUrls.ts';
 import {
   drivers,
   logs,
@@ -525,6 +526,26 @@ function validateUploadUrl(value: unknown, expectedCategory: 'voucher' | 'scrap'
   if (value === null || value === undefined || value === '') {
     return { valid: true, url: null };
   }
+
+  if (expectedCategory === 'scrap') {
+    const urls = parseImageUrls(value);
+    if (urls.length === 0) {
+      return { valid: true, url: null };
+    }
+    if (urls.length > MAX_SCRAP_IMAGES) {
+      return { valid: false, url: null };
+    }
+    const validated: string[] = [];
+    for (const candidate of urls) {
+      const match = SAFE_UPLOAD_URL_REGEX.exec(candidate);
+      if (!match || match[1] !== 'scrap') {
+        return { valid: false, url: null };
+      }
+      validated.push(candidate);
+    }
+    return { valid: true, url: serializeImageUrls(validated) };
+  }
+
   const trimmed = String(value).trim();
   if (!trimmed) {
     return { valid: true, url: null };
@@ -797,20 +818,26 @@ app.post('/api/receiving-vouchers', requireAuth, async (req: AuthRequest, res) =
     }
 
     const existingTires = await db
-      .select({ serialNumber: tires.serialNumber })
+      .select({ serialNumber: tires.serialNumber, status: tires.status })
       .from(tires);
-    const existingSerialSet = new Set(
-      existingTires.map((t) => String(t.serialNumber || '').trim().toLowerCase())
-    );
+    const existingSerialStatusMap = new Map<string, string>();
+    for (const t of existingTires) {
+      const key = String(t.serialNumber || '').trim().toLowerCase();
+      if (key) existingSerialStatusMap.set(key, t.status);
+    }
     const conflictingSerials = normalizedItems
-      .filter((item) => existingSerialSet.has(item.serialNumber.toLowerCase()))
-      .map((item) => item.serialNumber);
+      .filter((item) => existingSerialStatusMap.has(item.serialNumber.toLowerCase()))
+      .map((item) => {
+        const st = existingSerialStatusMap.get(item.serialNumber.toLowerCase());
+        const stAr = st === 'mounted' ? 'مركب على مركبة' : st === 'scrap' ? 'في سجل الإتلاف' : 'في المخزن';
+        return `${item.serialNumber} (${stAr})`;
+      });
 
     if (conflictingSerials.length > 0) {
       const preview = conflictingSerials.slice(0, 5).join('، ');
       const suffix = conflictingSerials.length > 5 ? ` (+${conflictingSerials.length - 5} أخرى)` : '';
       return res.status(409).json({
-        error: `أرقام تسلسلية مسجلة مسبقاً في النظام: ${preview}${suffix}`,
+        error: `لا يمكن تكرار الأرقام التسلسلية — مسجلة مسبقاً في قاعدة البيانات: ${preview}${suffix}`,
       });
     }
 
@@ -1101,24 +1128,30 @@ app.put('/api/receiving-vouchers/:id', requireAuth, async (req: AuthRequest, res
     );
     const removedTireIdSet = new Set(removedItems.map((it) => it.tireId));
     const allTires = await db
-      .select({ id: tires.id, serialNumber: tires.serialNumber })
+      .select({ id: tires.id, serialNumber: tires.serialNumber, status: tires.status })
       .from(tires);
 
-    const otherSerialSet = new Set(
-      allTires
-        .filter((t) => !keptTireIdSet.has(t.id) && !removedTireIdSet.has(t.id))
-        .map((t) => String(t.serialNumber || '').trim().toLowerCase())
-    );
+    const otherSerialStatusMap = new Map<string, string>();
+    for (const t of allTires) {
+      if (!keptTireIdSet.has(t.id) && !removedTireIdSet.has(t.id)) {
+        const key = String(t.serialNumber || '').trim().toLowerCase();
+        if (key) otherSerialStatusMap.set(key, t.status);
+      }
+    }
 
     const conflictingSerials = normalizedItems
-      .filter((item) => otherSerialSet.has(item.serialNumber.toLowerCase()))
-      .map((item) => item.serialNumber);
+      .filter((item) => otherSerialStatusMap.has(item.serialNumber.toLowerCase()))
+      .map((item) => {
+        const st = otherSerialStatusMap.get(item.serialNumber.toLowerCase());
+        const stAr = st === 'mounted' ? 'مركب على مركبة' : st === 'scrap' ? 'في سجل الإتلاف' : 'في المخزن';
+        return `${item.serialNumber} (${stAr})`;
+      });
 
     if (conflictingSerials.length > 0) {
       const preview = conflictingSerials.slice(0, 5).join('، ');
       const suffix = conflictingSerials.length > 5 ? ` (+${conflictingSerials.length - 5} أخرى)` : '';
       return res.status(409).json({
-        error: `أرقام تسلسلية مسجلة مسبقاً في النظام: ${preview}${suffix}`,
+        error: `لا يمكن تكرار الأرقام التسلسلية — مسجلة مسبقاً في قاعدة البيانات: ${preview}${suffix}`,
       });
     }
 
@@ -2070,15 +2103,24 @@ app.patch('/api/tires/:id', requireAuth, async (req: AuthRequest, res) => {
     }
 
     const otherTires = await db
-      .select({ id: tires.id, serialNumber: tires.serialNumber })
+      .select({ id: tires.id, serialNumber: tires.serialNumber, status: tires.status })
       .from(tires)
       .where(ne(tires.id, tireId));
 
     const lowerSerial = cleanSerial.toLowerCase();
-    if (otherTires.some((t) => String(t.serialNumber || '').trim().toLowerCase() === lowerSerial)) {
+    const matchedOther = otherTires.find(
+      (t) => String(t.serialNumber || '').trim().toLowerCase() === lowerSerial
+    );
+    if (matchedOther) {
+      const otherStatusLabel =
+        matchedOther.status === 'mounted'
+          ? 'مركب على مركبة'
+          : matchedOther.status === 'scrap'
+          ? 'في سجل الإتلاف'
+          : 'في المخزن';
       return res.status(409).json({
         data: null,
-        error: `الرقم التسلسلي "${cleanSerial}" مسجل مسبقاً لعجلة أخرى`,
+        error: `الرقم التسلسلي "${cleanSerial}" مسجل مسبقاً في قاعدة البيانات (${otherStatusLabel}) ولا يمكن تكراره`,
       });
     }
 
@@ -2536,6 +2578,470 @@ app.post('/api/tires/:id/cancel-scrap', requireAuth, async (req: AuthRequest, re
 });
 
 // ==========================================
+// ADMIN ONLY: REVERT / UNDO TIRE ACTION (AS IF IT NEVER HAPPENED)
+// Deletes the target log record and restores the tire's exact previous state
+// ==========================================
+const REVERTIBLE_LOG_ACTIONS = new Set(['install', 'scrap', 'remove', 'rotate']);
+
+interface ComputedRevertPlan {
+  targetLog: typeof logs.$inferSelect;
+  tire: typeof tires.$inferSelect;
+  targetStatus: 'stock' | 'mounted';
+  targetVehicleId: string | null;
+  targetVehiclePlate: string | null;
+  targetPosition: number | null;
+  targetPositionLabel: string | null;
+  restoredCondition: string;
+  slotOccupied: boolean;
+  occupantSerial: string | null;
+  canFallbackToStock: boolean;
+  summaryAr: string;
+}
+
+class RevertConflictError extends Error {
+  statusCode: number;
+  code: string;
+  details?: Record<string, any>;
+
+  constructor(
+    message: string,
+    statusCode = 409,
+    code = 'REVERT_CONFLICT',
+    details?: Record<string, any>
+  ) {
+    super(message);
+    this.statusCode = statusCode;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+async function computeLogRevertPlan(
+  dbOrTx: ReturnType<typeof getDb>,
+  logId: string,
+  fallbackToStockIfOccupied = false
+): Promise<ComputedRevertPlan> {
+  const [targetLog] = await dbOrTx.select().from(logs).where(eq(logs.id, logId)).limit(1);
+  if (!targetLog) {
+    throw new RevertConflictError('السجل المطلوب إلغاؤه غير موجود', 404, 'LOG_NOT_FOUND');
+  }
+
+  if (!REVERTIBLE_LOG_ACTIONS.has(targetLog.action)) {
+    throw new RevertConflictError(
+      'يمكن إلغاء عمليات التركيب أو الإتلاف أو الفك أو التدوير فقط',
+      400,
+      'ACTION_NOT_REVERTIBLE'
+    );
+  }
+
+  if (!targetLog.tireId) {
+    throw new RevertConflictError(
+      'لا يمكن إلغاء هذا السجل لعدم ارتباطه بمعرف عجلة صالح',
+      400,
+      'MISSING_TIRE_ID'
+    );
+  }
+
+  const [tire] = await dbOrTx
+    .select()
+    .from(tires)
+    .where(eq(tires.id, targetLog.tireId))
+    .limit(1);
+
+  if (!tire) {
+    throw new RevertConflictError('العجلة المرتبطة بهذا السجل غير موجودة', 404, 'TIRE_NOT_FOUND');
+  }
+
+  // Fetch all state-changing logs for this tire ordered newest-first
+  const stateLogs = await dbOrTx
+    .select()
+    .from(logs)
+    .where(
+      and(
+        eq(logs.tireId, tire.id),
+        inArray(logs.action, ['install', 'rotate', 'remove', 'scrap'])
+      )
+    )
+    .orderBy(desc(logs.timestamp), desc(logs.createdAt), desc(logs.id));
+
+  // Verify targetLog is the latest state-changing log for this tire (or matches active state with no newer createdAt)
+  const latestByTimestamp = stateLogs[0];
+  const latestByCreated = [...stateLogs].sort((a, b) => {
+    const cDiff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    if (cDiff !== 0) return cDiff;
+    return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
+  })[0];
+
+  const isLatestLog =
+    (latestByTimestamp && latestByTimestamp.id === targetLog.id) ||
+    (latestByCreated && latestByCreated.id === targetLog.id);
+
+  if (!isLatestLog) {
+    throw new RevertConflictError(
+      'لا يمكن إلغاء هذه العملية لوجود عملية أحدث مسجلة على نفس العجلة. يرجى إلغاء أحدث عملية على العجلة أولاً.',
+      409,
+      'NEWER_ACTION_EXISTS'
+    );
+  }
+
+  // Verify tire's current status matches the log action being undone
+  if ((targetLog.action === 'install' || targetLog.action === 'rotate') && tire.status !== 'mounted') {
+    throw new RevertConflictError(
+      'العجلة لم تعد في حالة تركيب حالياً، يرجى إلغاء الحالة الحالية لها أولاً',
+      409,
+      'STATUS_MISMATCH'
+    );
+  }
+  if (targetLog.action === 'scrap' && tire.status !== 'scrap') {
+    throw new RevertConflictError(
+      'هذه العجلة ليست في حالة إتلاف حالياً',
+      409,
+      'STATUS_MISMATCH'
+    );
+  }
+  if (targetLog.action === 'remove' && tire.status !== 'stock') {
+    throw new RevertConflictError(
+      'العجلة لم تعد في المخزن حالياً، يرجى إلغاء العملية الأحدث أولاً',
+      409,
+      'STATUS_MISMATCH'
+    );
+  }
+
+  const remainingStateLogs = stateLogs.filter((l) => l.id !== targetLog.id);
+  const prevStateLog = remainingStateLogs[0] || null;
+
+  // Resolve original condition when reverting scrap (or returning to stock)
+  let restoredCondition = tire.condition || 'used';
+  if (targetLog.action === 'scrap' && restoredCondition === 'damaged') {
+    const [voucherItem] = await dbOrTx
+      .select({ condition: receivingVoucherItems.condition })
+      .from(receivingVoucherItems)
+      .where(eq(receivingVoucherItems.tireId, tire.id))
+      .limit(1);
+
+    const hadPriorMount = remainingStateLogs.some(
+      (l) => l.action === 'install' || l.action === 'rotate'
+    );
+    if (!hadPriorMount && voucherItem?.condition && ALLOWED_TIRE_CONDITIONS.has(voucherItem.condition)) {
+      restoredCondition = voucherItem.condition;
+    } else {
+      restoredCondition = hadPriorMount ? 'used' : 'new';
+    }
+  } else if (targetLog.action === 'install' && remainingStateLogs.length === 0) {
+    const [voucherItem] = await dbOrTx
+      .select({ condition: receivingVoucherItems.condition })
+      .from(receivingVoucherItems)
+      .where(eq(receivingVoucherItems.tireId, tire.id))
+      .limit(1);
+    if (voucherItem?.condition && ALLOWED_TIRE_CONDITIONS.has(voucherItem.condition)) {
+      restoredCondition = voucherItem.condition;
+    }
+  }
+
+  // Determine desired restored destination
+  let desiredStatus: 'stock' | 'mounted' = 'stock';
+  let desiredVehicleId: string | null = null;
+  let desiredPosition: number | null = null;
+
+  if (targetLog.action === 'install') {
+    // Undoing an installation returns tire to prior state (normally stock)
+    if (
+      prevStateLog &&
+      (prevStateLog.action === 'install' || prevStateLog.action === 'rotate') &&
+      prevStateLog.vehicleId
+    ) {
+      desiredStatus = 'mounted';
+      desiredVehicleId = prevStateLog.vehicleId;
+      desiredPosition = prevStateLog.positionIndex ?? 0;
+    } else {
+      desiredStatus = 'stock';
+    }
+  } else if (targetLog.action === 'rotate') {
+    // Undoing a rotation/replacement returns tire to its prior vehicle/position or stock
+    if (
+      prevStateLog &&
+      (prevStateLog.action === 'install' || prevStateLog.action === 'rotate') &&
+      prevStateLog.vehicleId
+    ) {
+      desiredStatus = 'mounted';
+      desiredVehicleId = prevStateLog.vehicleId;
+      desiredPosition = prevStateLog.positionIndex ?? 0;
+    } else {
+      desiredStatus = 'stock';
+    }
+  } else if (targetLog.action === 'remove') {
+    // Undoing a removal remounts the tire on the vehicle/position from which it was removed
+    if (targetLog.vehicleId) {
+      desiredStatus = 'mounted';
+      desiredVehicleId = targetLog.vehicleId;
+      desiredPosition = targetLog.positionIndex ?? 0;
+    } else if (
+      prevStateLog &&
+      (prevStateLog.action === 'install' || prevStateLog.action === 'rotate') &&
+      prevStateLog.vehicleId
+    ) {
+      desiredStatus = 'mounted';
+      desiredVehicleId = prevStateLog.vehicleId;
+      desiredPosition = prevStateLog.positionIndex ?? 0;
+    } else {
+      desiredStatus = 'stock';
+    }
+  } else if (targetLog.action === 'scrap') {
+    // Undoing a scrap restores mounted vehicle/position if scrapped from a vehicle, else stock
+    if (targetLog.vehicleId) {
+      desiredStatus = 'mounted';
+      desiredVehicleId = targetLog.vehicleId;
+      desiredPosition = targetLog.positionIndex ?? 0;
+    } else if (
+      prevStateLog &&
+      (prevStateLog.action === 'install' || prevStateLog.action === 'rotate') &&
+      prevStateLog.vehicleId
+    ) {
+      desiredStatus = 'mounted';
+      desiredVehicleId = prevStateLog.vehicleId;
+      desiredPosition = prevStateLog.positionIndex ?? 0;
+    } else {
+      desiredStatus = 'stock';
+    }
+  }
+
+  let targetVehiclePlate: string | null = null;
+  let targetPositionLabel: string | null = null;
+  let slotOccupied = false;
+  let occupantSerial: string | null = null;
+  const canFallbackToStock = targetLog.action === 'scrap' || targetLog.action === 'rotate';
+
+  if (desiredStatus === 'mounted' && desiredVehicleId && desiredPosition !== null) {
+    const [targetVehicle] = await dbOrTx
+      .select({ id: vehicles.id, plateNumber: vehicles.plateNumber, layoutType: vehicles.layoutType })
+      .from(vehicles)
+      .where(eq(vehicles.id, desiredVehicleId))
+      .limit(1);
+
+    if (!targetVehicle || !isValidVehiclePosition(targetVehicle.layoutType, desiredPosition)) {
+      // Original vehicle no longer exists — fall back to stock cleanly
+      desiredStatus = 'stock';
+      desiredVehicleId = null;
+      desiredPosition = null;
+    } else {
+      targetVehiclePlate = targetVehicle.plateNumber;
+      targetPositionLabel = formatTirePosition(desiredPosition, { short: true });
+
+      const [occupant] = await dbOrTx
+        .select({ id: tires.id, serialNumber: tires.serialNumber })
+        .from(tires)
+        .where(
+          and(
+            eq(tires.currentVehicleId, targetVehicle.id),
+            eq(tires.status, 'mounted'),
+            eq(tires.currentPosition, desiredPosition),
+            ne(tires.id, tire.id)
+          )
+        )
+        .limit(1);
+
+      if (occupant) {
+        slotOccupied = true;
+        occupantSerial = occupant.serialNumber;
+      }
+    }
+  }
+
+  // If slot is occupied and fallbackToStockIfOccupied is requested for scrap/rotate, redirect to stock
+  if (slotOccupied && fallbackToStockIfOccupied && canFallbackToStock) {
+    desiredStatus = 'stock';
+    desiredVehicleId = null;
+    desiredPosition = null;
+    targetVehiclePlate = null;
+    targetPositionLabel = null;
+    slotOccupied = false;
+    occupantSerial = null;
+  }
+
+  const summaryAr =
+    desiredStatus === 'mounted' && targetVehiclePlate && targetPositionLabel
+      ? `إعادة العجلة #${tire.serialNumber} إلى المركبة ${targetVehiclePlate} (${targetPositionLabel}) وحذف السجل نهائياً`
+      : `إرجاع العجلة #${tire.serialNumber} إلى المخزن وحذف السجل نهائياً`;
+
+  return {
+    targetLog,
+    tire,
+    targetStatus: desiredStatus,
+    targetVehicleId: desiredVehicleId,
+    targetVehiclePlate,
+    targetPosition: desiredPosition,
+    targetPositionLabel,
+    restoredCondition,
+    slotOccupied,
+    occupantSerial,
+    canFallbackToStock,
+    summaryAr,
+  };
+}
+
+app.get('/api/admin/logs/:logId/revert-preview', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || req.dbUser.role !== 'admin') {
+      return res.status(403).json({
+        data: null,
+        error: 'صلاحيات المسؤول مطلوبة لإلغاء العمليات',
+      });
+    }
+
+    const logId = typeof req.params.logId === 'string' ? req.params.logId.trim() : '';
+    if (!logId) {
+      return res.status(400).json({ data: null, error: 'معرف السجل غير صالح' });
+    }
+
+    const db = getDb();
+    const plan = await computeLogRevertPlan(db, logId, false);
+
+    return res.json({
+      data: {
+        logId: plan.targetLog.id,
+        action: plan.targetLog.action,
+        tireId: plan.tire.id,
+        tireSerialNumber: plan.tire.serialNumber,
+        targetStatus: plan.targetStatus,
+        targetVehicleId: plan.targetVehicleId,
+        targetVehiclePlate: plan.targetVehiclePlate,
+        targetPosition: plan.targetPosition,
+        targetPositionLabel: plan.targetPositionLabel,
+        restoredCondition: plan.restoredCondition,
+        slotOccupied: plan.slotOccupied,
+        occupantSerial: plan.occupantSerial,
+        canFallbackToStock: plan.canFallbackToStock,
+        summaryAr: plan.summaryAr,
+      },
+      error: null,
+    });
+  } catch (error: any) {
+    if (error instanceof RevertConflictError) {
+      return res.status(error.statusCode).json({
+        data: null,
+        error: error.message,
+        code: error.code,
+        details: error.details,
+      });
+    }
+    console.error('Failed to preview log revert:', error);
+    return res.status(500).json({
+      data: null,
+      error: 'تعذر فحص إمكانية إلغاء العملية',
+    });
+  }
+});
+
+app.post('/api/admin/logs/:logId/revert', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.dbUser || req.dbUser.role !== 'admin') {
+      return res.status(403).json({
+        data: null,
+        error: 'صلاحيات المسؤول مطلوبة لإلغاء العمليات',
+      });
+    }
+
+    const logId = typeof req.params.logId === 'string' ? req.params.logId.trim() : '';
+    if (!logId) {
+      return res.status(400).json({ data: null, error: 'معرف السجل غير صالح' });
+    }
+
+    const fallbackToStockIfOccupied = Boolean(req.body?.fallbackToStockIfOccupied);
+    const db = getDb();
+
+    const result = await db.transaction(async (tx) => {
+      const plan = await computeLogRevertPlan(tx as any, logId, fallbackToStockIfOccupied);
+
+      if (plan.slotOccupied) {
+        throw new RevertConflictError(
+          `الموضع الأصلي (${plan.targetPositionLabel || ''}) في المركبة ${
+            plan.targetVehiclePlate || ''
+          } مشغول حالياً بالعجلة #${plan.occupantSerial || ''}. يرجى إلغاء تركيب العجلة الشاغلة أولاً${
+            plan.canFallbackToStock ? ' أو اختيار إرجاع العجلة إلى المخزن مع حذف السجل.' : '.'
+          }`,
+          409,
+          'SLOT_OCCUPIED',
+          {
+            occupantSerial: plan.occupantSerial,
+            vehiclePlate: plan.targetVehiclePlate,
+            positionLabel: plan.targetPositionLabel,
+            canFallbackToStock: plan.canFallbackToStock,
+          }
+        );
+      }
+
+      const updateFields: Record<string, any> =
+        plan.targetStatus === 'mounted'
+          ? {
+              status: 'mounted',
+              condition: plan.restoredCondition,
+              currentVehicleId: plan.targetVehicleId,
+              currentPosition: plan.targetPosition,
+              scrapReason: null,
+              scrappedAt: null,
+              scrapImageUrl: null,
+            }
+          : {
+              status: 'stock',
+              condition: plan.restoredCondition,
+              currentVehicleId: null,
+              currentPosition: null,
+              mileageAtInstall: plan.targetLog.action === 'install' ? null : plan.tire.mileageAtInstall,
+              scrapReason: null,
+              scrappedAt: null,
+              scrapImageUrl: null,
+            };
+
+      const [updatedTire] = await tx
+        .update(tires)
+        .set(updateFields)
+        .where(eq(tires.id, plan.tire.id))
+        .returning();
+
+      // Permanently delete the cancelled log record so no trace remains in logs/reports
+      await tx.delete(logs).where(eq(logs.id, plan.targetLog.id));
+
+      return {
+        updatedTire,
+        plan,
+      };
+    });
+
+    dbEventEmitter.emit('db_changes', { table: 'tires', event: 'UPDATE' });
+    dbEventEmitter.emit('db_changes', { table: 'logs', event: 'DELETE' });
+
+    return res.json({
+      data: {
+        tire: result.updatedTire,
+        deletedLogId: result.plan.targetLog.id,
+        revertedAction: result.plan.targetLog.action,
+        targetStatus: result.plan.targetStatus,
+        targetVehicleId: result.plan.targetVehicleId,
+        targetVehiclePlate: result.plan.targetVehiclePlate,
+        targetPosition: result.plan.targetPosition,
+        targetPositionLabel: result.plan.targetPositionLabel,
+        summaryAr: result.plan.summaryAr,
+      },
+      error: null,
+    });
+  } catch (error: any) {
+    if (error instanceof RevertConflictError) {
+      return res.status(error.statusCode).json({
+        data: null,
+        error: error.message,
+        code: error.code,
+        details: error.details,
+      });
+    }
+    console.error('Failed to revert log action:', error);
+    return res.status(500).json({
+      data: null,
+      error: 'حدث خطأ أثناء إلغاء العملية',
+    });
+  }
+});
+
+// ==========================================
 // PROTECTED LOCAL POSTGRESQL QUERY ENDPOINT
 // ==========================================
 const ALLOWED_TABLES = new Set<TableName>([
@@ -2936,6 +3442,9 @@ app.post('/api/db/query', requireAuth, async (req: AuthRequest, res) => {
 
     return res.json({ data: responseData, error: null });
   } catch (error: any) {
+    if (error instanceof RepositoryValidationError) {
+      return res.status(error.statusCode).json({ data: null, error: { message: error.message } });
+    }
     console.error('PostgreSQL API query error:', error);
     return res.status(500).json({ data: null, error: { message: error.message || 'Database error' } });
   }

@@ -19,6 +19,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  Receipt,
   RotateCcw,
   ScanBarcode,
   Search,
@@ -812,6 +813,14 @@ export default function Receiving() {
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
+              onClick={() => navigate('/reports?tab=invoices')}
+              className="px-4 py-2.5 bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-950 text-sm font-bold rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap"
+            >
+              <Receipt className="w-4 h-4 text-[#9b1c1c]" />
+              <span>تقرير توزيع الفواتير</span>
+            </button>
+            <button
+              type="button"
               onClick={handleExportAllVouchersCsv}
               disabled={filteredVouchers.length === 0}
               className="px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-sm font-semibold rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap"
@@ -1166,6 +1175,19 @@ export default function Receiving() {
                             >
                               <Eye className="w-3.5 h-3.5" />
                               <span>عرض</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(
+                                  `/reports?tab=invoices&vouchers=${encodeURIComponent(voucher.id)}`
+                                )
+                              }
+                              title="فتح تقرير توزيع إطارات هذه الفاتورة"
+                              className="px-3 py-1.5 text-xs font-semibold text-[#9b1c1c] bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Receipt className="w-3.5 h-3.5" />
+                              <span>التوزيع</span>
                             </button>
                             {isTech && (
                               <button

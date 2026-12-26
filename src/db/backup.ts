@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { getActiveDbName, getDb } from './index.ts';
+import { MAX_SCRAP_IMAGES, parseImageUrls, serializeImageUrls } from '../lib/imageUrls.ts';
 import {
   drivers,
   logs,
@@ -132,6 +133,17 @@ function sanitizeOptionalString(val: unknown, maxLen: number): string | null {
 
 function sanitizeUploadUrl(val: unknown, category: 'voucher' | 'scrap'): string | null {
   if (val === null || val === undefined || val === '') return null;
+  if (category === 'scrap') {
+    const urls = parseImageUrls(val).slice(0, MAX_SCRAP_IMAGES);
+    const validUrls: string[] = [];
+    for (const candidate of urls) {
+      const match = SAFE_UPLOAD_URL_REGEX.exec(candidate);
+      if (match && match[1] === 'scrap') {
+        validUrls.push(candidate);
+      }
+    }
+    return serializeImageUrls(validUrls);
+  }
   const s = String(val).trim();
   const match = SAFE_UPLOAD_URL_REGEX.exec(s);
   if (!match || match[1] !== category) return null;
@@ -258,8 +270,8 @@ export async function createBackupPayload(
       }
     }
     for (const t of serializedTires) {
-      if (t.scrapImageUrl) {
-        const name = t.scrapImageUrl.replace('/api/uploads/', '');
+      for (const imgUrl of parseImageUrls(t.scrapImageUrl)) {
+        const name = imgUrl.replace('/api/uploads/', '');
         if (SAFE_UPLOAD_FILENAME_REGEX.test(name)) referencedFiles.add(name);
       }
     }
@@ -343,7 +355,9 @@ export async function getLiveBackupSummary() {
     if (v.receiptImageUrl) referencedImages.add(v.receiptImageUrl);
   }
   for (const t of tireRows) {
-    if (t.scrapImageUrl) referencedImages.add(t.scrapImageUrl);
+    for (const imgUrl of parseImageUrls(t.scrapImageUrl)) {
+      referencedImages.add(imgUrl);
+    }
   }
 
   const activeStore = storeRows[0] || null;
@@ -584,6 +598,7 @@ export async function restoreFromBackupPayload(
   });
 
   const seenTireIds = new Set<string>();
+  const seenTireSerials = new Set<string>();
   const cleanTires = rawTires.map((t, idx) => {
     const id = sanitizeOptionalString(t?.id, 120) || crypto.randomUUID();
     if (seenTireIds.has(id)) {
@@ -592,6 +607,11 @@ export async function restoreFromBackupPayload(
     seenTireIds.add(id);
     const serialNumber = sanitizeOptionalString(t?.serialNumber ?? t?.serial_number, 120);
     if (!serialNumber) throw new Error(`الرقم التسلسلي للعجلة مفقود في السطر ${idx + 1}`);
+    const serialKey = serialNumber.trim().toLowerCase();
+    if (seenTireSerials.has(serialKey)) {
+      throw new Error(`الرقم التسلسلي "${serialNumber}" مكرر في النسخة الاحتياطية ولا يمكن استعادة أرقام تسلسلية مكررة`);
+    }
+    seenTireSerials.add(serialKey);
     const rawStatus = sanitizeOptionalString(t?.status, 30) || 'stock';
     const rawCondition = sanitizeOptionalString(t?.condition, 30) || 'new';
     return {

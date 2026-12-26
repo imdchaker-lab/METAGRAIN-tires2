@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../lib/dbClient';
 import { Vehicle, Tire, TireCondition, TireLog, UserProfile, Driver } from '../types';
 import { useAuth } from '../contexts/AuthContext';
-import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil, Package, ShieldCheck, ArrowLeftRight, Truck, Search } from 'lucide-react';
+import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil, Package, ShieldCheck, ArrowLeftRight, Truck, Search, Undo2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
 import TruckVisual from '../components/TruckVisual';
@@ -12,6 +12,7 @@ import ImageUploadField from '../components/ImageUploadField';
 import VehicleFormModal, { VehicleFormValues } from '../components/VehicleFormModal';
 import StockTirePickerModal from '../components/StockTirePickerModal';
 import EditInstallDateModal, { EditInstallDateTarget } from '../components/EditInstallDateModal';
+import RevertActionModal, { RevertLogTarget } from '../components/RevertActionModal';
 import {
   DEFAULT_SPARE_COUNT,
   MAX_SPARE_COUNT,
@@ -26,6 +27,7 @@ import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireC
 import { toDateTimeLocalValue, updateTireInstallDate } from '../lib/tireInstallDate';
 import { rotateTirePosition } from '../lib/tireRotation';
 import { scrapMountedTire } from '../lib/tireScrap';
+import { getLatestRevertibleLogIds } from '../lib/revertLogAction';
 import { cn } from '../lib/utils';
 
 export default function VehicleDetail() {
@@ -89,6 +91,8 @@ export default function VehicleDetail() {
   const [selectedTechId, setSelectedTechId] = useState('');
 
   const [logs, setLogs] = useState<TireLog[]>([]);
+  const [revertTarget, setRevertTarget] = useState<RevertLogTarget | null>(null);
+  const latestVehicleRevertibleIds = useMemo(() => getLatestRevertibleLogIds(logs), [logs]);
   const [activeTab, setActiveTab] = useState<'layout' | 'history' | 'tires'>('layout');
 
   const fetchData = async () => {
@@ -509,9 +513,55 @@ export default function VehicleDetail() {
         return;
       }
 
+      const trimmedSerial = serialNumber.trim();
+      const trimmedBrand = brand.trim();
+      const trimmedSize = size.trim();
+
+      const assertSerialNumberUniqueGlobally = async (serialToCheck: string, excludeTireId?: string) => {
+        const normalizedKey = serialToCheck.trim().toLowerCase();
+        if (!normalizedKey) {
+          throw new Error('يرجى إدخال الرقم التسلسلي للإطار');
+        }
+        const { data: allTiresData, error: checkErr } = await db
+          .from('tires')
+          .select('id, serialNumber, status');
+        if (checkErr) throw checkErr;
+
+        const duplicate = (allTiresData || []).find((t: any) => {
+          if (excludeTireId && t.id === excludeTireId) return false;
+          const existingSerial = String(t.serialNumber ?? t.serial_number ?? '').trim().toLowerCase();
+          return existingSerial === normalizedKey;
+        });
+
+        if (duplicate) {
+          if (duplicate.status === 'scrap') {
+            throw new Error(
+              `الرقم التسلسلي "${serialToCheck}" مسجل مسبقاً في سجل الإتلاف ولا يمكن إضافته مرة ثانية`
+            );
+          }
+          if (duplicate.status === 'mounted') {
+            throw new Error(
+              `الرقم التسلسلي "${serialToCheck}" مركب حالياً على مركبة في قاعدة البيانات ولا يمكن إضافته مرة ثانية`
+            );
+          }
+          throw new Error(
+            `الرقم التسلسلي "${serialToCheck}" مسجل مسبقاً في المخزن ولا يمكن إضافته مرة ثانية. لتركيبه يرجى اختياره مباشرة من قائمة المخزن.`
+          );
+        }
+      };
+
       if (isRotation && activeTire) {
         const nowIso = chosenInstallIso;
         const scrapNote = scrapReason.trim() || 'إتلاف عند التدوير والاستبدال';
+
+        // Determine replacement tire BEFORE modifying or unmounting the currently mounted tire
+        const targetStockTire =
+          (preselectedTire && trimmedSerial === (preselectedTire.serialNumber || '').trim() ? preselectedTire : null) ||
+          stockTires.find(t => t.id === replacementTireId);
+
+        if (!targetStockTire) {
+          await assertSerialNumberUniqueGlobally(trimmedSerial);
+        }
 
         // 1. Either return the currently mounted tire to stock OR mark it as scrap (damaged)
         const oldTireUpdatePayload =
@@ -538,11 +588,7 @@ export default function VehicleDetail() {
 
         if (unmountError) throw unmountError;
 
-        // 2. Mount the replacement tire (preselected from inventory, chosen from dropdown, or matched/created)
-        const targetStockTire =
-          (preselectedTire && serialNumber === preselectedTire.serialNumber ? preselectedTire : null) ||
-          stockTires.find(t => t.id === replacementTireId);
-
+        // 2. Mount the replacement tire (selected from stock OR newly created with unique serial)
         if (targetStockTire) {
           const { error: mountError } = await db
             .from('tires')
@@ -557,54 +603,33 @@ export default function VehicleDetail() {
           if (mountError) throw mountError;
           tireId = targetStockTire.id;
         } else {
-          const { data: existingTire } = await db
+          const { data: newTireData, error } = await db
             .from('tires')
-            .select('*')
-            .eq('serialNumber', serialNumber)
-            .maybeSingle();
+            .insert([{
+              serialNumber: trimmedSerial,
+              brand: trimmedBrand,
+              size: trimmedSize,
+              status: 'mounted',
+              condition: tireCondition,
+              currentVehicleId: vehicle.id,
+              currentPosition: selectedPos,
+              created_at: new Date().toISOString()
+            }])
+            .select();
 
-          if (existingTire) {
-            const { error: updateError } = await db
-              .from('tires')
-              .update({
-                status: 'mounted',
-                condition: tireCondition,
-                currentVehicleId: vehicle.id,
-                currentPosition: selectedPos
-              })
-              .eq('id', existingTire.id);
-
-            if (updateError) throw updateError;
-            tireId = existingTire.id;
-          } else {
-            const { data: newTireData, error } = await db
-              .from('tires')
-              .insert([{
-                serialNumber,
-                brand,
-                size,
-                status: 'mounted',
-                condition: tireCondition,
-                currentVehicleId: vehicle.id,
-                currentPosition: selectedPos,
-                created_at: new Date().toISOString()
-              }])
-              .select();
-
-            if (error) throw error;
-            if (!newTireData || newTireData.length === 0) throw new Error('فشل في إنشاء سجل الإطار البديل');
-            tireId = newTireData[0].id;
-          }
+          if (error) throw error;
+          if (!newTireData || newTireData.length === 0) throw new Error('فشل في إنشاء سجل الإطار البديل');
+          tireId = newTireData[0].id;
         }
 
         logAction = 'rotate';
         logNotes =
           oldTireDisposition === 'scrap'
-            ? `تدوير واستبدال الإطار #${activeTire.serialNumber} بالإطار #${serialNumber} (إتلاف العجلة القديمة)`
-            : `تدوير واستبدال الإطار #${activeTire.serialNumber} بالإطار #${serialNumber} (إعادة للمخزن)`;
+            ? `تدوير واستبدال الإطار #${activeTire.serialNumber} بالإطار #${trimmedSerial} (إتلاف العجلة القديمة)`
+            : `تدوير واستبدال الإطار #${activeTire.serialNumber} بالإطار #${trimmedSerial} (إعادة للمخزن)`;
       } else if (!activeTire) {
         const selectedStockTire =
-          (preselectedTire && serialNumber === preselectedTire.serialNumber ? preselectedTire : null) ||
+          (preselectedTire && trimmedSerial === (preselectedTire.serialNumber || '').trim() ? preselectedTire : null) ||
           stockTires.find(t => t.id === replacementTireId);
 
         if (selectedStockTire) {
@@ -623,46 +648,25 @@ export default function VehicleDetail() {
           tireId = selectedStockTire.id;
         } else {
           console.log('Creating new tire record...');
-          // First check if a tire with this serial number already exists in stock
-          const { data: existingTire } = await db
-            .from('tires')
-            .select('*')
-            .eq('serialNumber', serialNumber)
-            .maybeSingle();
+          await assertSerialNumberUniqueGlobally(trimmedSerial);
 
-          if (existingTire) {
-            console.log('Tire exists in inventory, updating its status...');
-            const { error: updateError } = await db
-              .from('tires')
-              .update({
-                status: 'mounted',
-                condition: tireCondition,
-                currentVehicleId: vehicle.id,
-                currentPosition: selectedPos
-              })
-              .eq('id', existingTire.id);
-            
-            if (updateError) throw updateError;
-            tireId = existingTire.id;
-          } else {
-            const { data: newTireData, error } = await db
-              .from('tires')
-              .insert([{
-                serialNumber,
-                brand,
-                size,
-                status: 'mounted',
-                condition: tireCondition,
-                currentVehicleId: vehicle.id,
-                currentPosition: selectedPos,
-                created_at: new Date().toISOString()
-              }])
-              .select();
-            
-            if (error) throw error;
-            if (!newTireData || newTireData.length === 0) throw new Error('فشل في إنشاء سجل الإطار الجديد');
-            tireId = newTireData[0].id;
-          }
+          const { data: newTireData, error } = await db
+            .from('tires')
+            .insert([{
+              serialNumber: trimmedSerial,
+              brand: trimmedBrand,
+              size: trimmedSize,
+              status: 'mounted',
+              condition: tireCondition,
+              currentVehicleId: vehicle.id,
+              currentPosition: selectedPos,
+              created_at: new Date().toISOString()
+            }])
+            .select();
+          
+          if (error) throw error;
+          if (!newTireData || newTireData.length === 0) throw new Error('فشل في إنشاء سجل الإطار الجديد');
+          tireId = newTireData[0].id;
         }
 
         logAction = 'install';
@@ -670,20 +674,23 @@ export default function VehicleDetail() {
       } else {
         console.log('Updating existing tire record:', activeTire.id);
         const metadataChanged =
-          serialNumber.trim() !== (activeTire.serialNumber || '').trim() ||
-          brand.trim() !== (activeTire.brand || '').trim() ||
-          size.trim() !== (activeTire.size || '').trim() ||
+          trimmedSerial !== (activeTire.serialNumber || '').trim() ||
+          trimmedBrand !== (activeTire.brand || '').trim() ||
+          trimmedSize !== (activeTire.size || '').trim() ||
           tireCondition !== (activeTire.condition || 'new');
         const installDateChanged =
           isAdmin && Boolean(installDate) && installDate !== initialEditInstallDate;
 
         if (metadataChanged) {
+          if (trimmedSerial.toLowerCase() !== (activeTire.serialNumber || '').trim().toLowerCase()) {
+            await assertSerialNumberUniqueGlobally(trimmedSerial, activeTire.id);
+          }
           const { error } = await db
             .from('tires')
             .update({
-              serialNumber,
-              brand,
-              size,
+              serialNumber: trimmedSerial,
+              brand: trimmedBrand,
+              size: trimmedSize,
               condition: tireCondition
             })
             .eq('id', activeTire.id);
@@ -724,7 +731,7 @@ export default function VehicleDetail() {
         vehicleId: vehicle.id,
         positionIndex: selectedPos,
         tireId,
-        tireSerialNumber: serialNumber,
+        tireSerialNumber: trimmedSerial,
         action: logAction,
         techId: currentTech.uid,
         techName: currentTech.name,
@@ -1189,6 +1196,26 @@ export default function VehicleDetail() {
                                     <span>تعديل تاريخ التركيب</span>
                                   </button>
                                 )}
+                                {isAdmin && latestVehicleRevertibleIds.has(log.id) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRevertTarget({
+                                        logId: log.id,
+                                        action: log.action,
+                                        tireSerialNumber: log.tireSerialNumber,
+                                        timestamp: log.timestamp,
+                                        notes: log.notes,
+                                        vehiclePlate: vehicle.plateNumber,
+                                      })
+                                    }
+                                    title="إلغاء هذه العملية وإزالة أثرها من السجل كأنها لم تحدث"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition-colors"
+                                  >
+                                    <Undo2 className="w-3 h-3" />
+                                    <span>إلغاء العملية</span>
+                                  </button>
+                                )}
                               </p>
                             </div>
                           </div>
@@ -1311,6 +1338,25 @@ export default function VehicleDetail() {
                                     title="تعديل تاريخ التركيب"
                                   >
                                     <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {isAdmin && currentInstallLog && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRevertTarget({
+                                        logId: currentInstallLog.id,
+                                        action: currentInstallLog.action,
+                                        tireSerialNumber: tire.serialNumber,
+                                        timestamp: currentInstallLog.timestamp,
+                                        notes: currentInstallLog.notes,
+                                        vehiclePlate: vehicle.plateNumber,
+                                      })
+                                    }
+                                    className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors"
+                                    title="إلغاء التركيب وإزالة أثره من السجل كأنه لم يحدث"
+                                  >
+                                    <Undo2 className="w-3.5 h-3.5" />
                                   </button>
                                 )}
                               </div>
@@ -1683,10 +1729,11 @@ export default function VehicleDetail() {
                           category="scrap"
                           value={scrapImageUrl}
                           onChange={setScrapImageUrl}
-                          label="صورة العجلة التالفة (اختياري)"
-                          emptyActionText="رفع أو التقاط صورة للعجلة التالفة"
+                          label="صور العجلة التالفة (اختياري)"
+                          emptyActionText="رفع أو التقاط صور للعجلة التالفة"
                           accent="rose"
                           compact
+                          multiple
                         />
                       </div>
                     )}
@@ -1832,10 +1879,11 @@ export default function VehicleDetail() {
                         category="scrap"
                         value={scrapImageUrl}
                         onChange={setScrapImageUrl}
-                        label="صورة العجلة التالفة (اختياري)"
-                        emptyActionText="رفع أو التقاط صورة للعجلة التالفة"
+                        label="صور العجلة التالفة (اختياري)"
+                        emptyActionText="رفع أو التقاط صور للعجلة التالفة"
                         accent="rose"
                         compact
+                        multiple
                       />
                     </div>
                   ) : activeTire && !preselectedTire && tireModalMode === 'replace' && replaceSubMode === 'same_vehicle' ? (() => {
@@ -2377,6 +2425,29 @@ export default function VehicleDetail() {
                     </button>
                   )}
                 </div>
+
+                {isAdmin && activeTire && activeInstallLogId && tireModalMode === 'edit' && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      const matchedLog = logs.find((l) => l.id === activeInstallLogId);
+                      setIsTireModalOpen(false);
+                      setRevertTarget({
+                        logId: activeInstallLogId,
+                        action: matchedLog?.action || 'install',
+                        tireSerialNumber: activeTire.serialNumber,
+                        timestamp: matchedLog?.timestamp || activeTire.createdAt,
+                        notes: matchedLog?.notes || null,
+                        vehiclePlate: vehicle.plateNumber,
+                      });
+                    }}
+                    className="w-full py-3 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Undo2 className="w-4 h-4" />
+                    <span>إلغاء التركيب وحذف أثره من السجل (كأنه لم يحدث)</span>
+                  </button>
+                )}
                 
                 {!isTech && (
                   <p className="text-center text-xs text-red-500 font-bold mt-4">عذراً، يجب أن تكون فنياً أو مسؤولاً لإجراء هذه التعديلات</p>
@@ -2727,6 +2798,14 @@ export default function VehicleDetail() {
         target={editInstallDateTarget}
         onClose={() => setEditInstallDateTarget(null)}
         onSaved={fetchData}
+      />
+
+      <RevertActionModal
+        target={revertTarget}
+        onClose={() => setRevertTarget(null)}
+        onReverted={() => {
+          fetchData();
+        }}
       />
     </div>
   );

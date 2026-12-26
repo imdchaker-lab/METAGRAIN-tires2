@@ -5,12 +5,14 @@ import { useAuth } from '../contexts/AuthContext';
 import { Tire, TireCondition, TireLog, Vehicle } from '../types';
 import { getTireConditionMeta } from '../constants/tireConditions';
 import { formatTirePosition } from '../constants/vehicleLayouts';
-import { Trash2, Search, Disc, Clock, User, Truck, History, AlertOctagon, Camera, Eye, X, RotateCcw, CheckCircle2 } from 'lucide-react';
+import { Trash2, Search, Disc, Clock, User, Truck, History, AlertOctagon, Camera, Eye, X, RotateCcw, CheckCircle2, Undo2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import ImageLightboxModal from '../components/ImageLightboxModal';
 import ImageUploadField from '../components/ImageUploadField';
 import CancelScrapModal, { CancelScrapResult } from '../components/CancelScrapModal';
+import RevertActionModal, { RevertLogTarget } from '../components/RevertActionModal';
+import { parseImageUrls } from '../lib/imageUrls';
 
 export default function ScrapLog() {
   const navigate = useNavigate();
@@ -21,7 +23,7 @@ export default function ScrapLog() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [lightboxImage, setLightboxImage] = useState<{
-    url: string;
+    urls: string[];
     title: string;
     subtitle?: string;
   } | null>(null);
@@ -29,6 +31,7 @@ export default function ScrapLog() {
   const [draftPhotoUrl, setDraftPhotoUrl] = useState<string | null>(null);
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [cancelScrapTire, setCancelScrapTire] = useState<Tire | null>(null);
+  const [revertTarget, setRevertTarget] = useState<RevertLogTarget | null>(null);
   const [actionNotice, setActionNotice] = useState<{
     message: string;
     vehicleId?: string;
@@ -255,7 +258,7 @@ export default function ScrapLog() {
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">المصدر</th>
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">القائم بالإتلاف</th>
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">سبب / ملاحظات الإتلاف</th>
-                <th className="px-6 py-4 text-sm font-bold text-slate-700">صورة العجلة التالفة</th>
+                <th className="px-6 py-4 text-sm font-bold text-slate-700">صور العجلة التالفة</th>
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">تاريخ الإتلاف</th>
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">الإجراءات</th>
               </tr>
@@ -283,6 +286,7 @@ export default function ScrapLog() {
                   const scrapDate = tire.scrappedAt || scrapLog?.timestamp || tire.createdAt;
                   const reasonText = tire.scrapReason || scrapLog?.notes || 'إتلاف لعدم الصلاحية';
                   const conditionMeta = getTireConditionMeta(tire.condition || 'damaged');
+                  const scrapImages = parseImageUrls(tire.scrapImageUrl);
 
                   return (
                     <tr key={tire.id} className="hover:bg-slate-50/50 transition-colors">
@@ -328,21 +332,25 @@ export default function ScrapLog() {
                         </p>
                       </td>
                       <td className="px-6 py-4">
-                        {tire.scrapImageUrl ? (
+                        {scrapImages.length > 0 ? (
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
                               onClick={() =>
                                 setLightboxImage({
-                                  url: tire.scrapImageUrl!,
-                                  title: `صورة العجلة التالفة #${tire.serialNumber}`,
+                                  urls: scrapImages,
+                                  title: `صور العجلة التالفة #${tire.serialNumber}`,
                                   subtitle: `${tire.brand || '-'} · ${tire.size || '-'} — ${reasonText}`,
                                 })
                               }
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors whitespace-nowrap"
                             >
                               <Eye className="w-3.5 h-3.5" />
-                              <span>عرض الصورة</span>
+                              <span>
+                                {scrapImages.length > 1
+                                  ? `عرض الصور (${scrapImages.length})`
+                                  : 'عرض الصورة'}
+                              </span>
                             </button>
                             {isTech && (
                               <button
@@ -353,7 +361,7 @@ export default function ScrapLog() {
                                 }}
                                 className="text-[11px] font-semibold text-slate-500 hover:text-indigo-600 transition-colors whitespace-nowrap"
                               >
-                                تغيير
+                                إضافة / تعديل
                               </button>
                             )}
                           </div>
@@ -367,7 +375,7 @@ export default function ScrapLog() {
                             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 text-slate-500 hover:border-rose-300 hover:text-rose-600 hover:bg-rose-50/50 text-xs font-semibold transition-colors whitespace-nowrap"
                           >
                             <Camera className="w-3.5 h-3.5" />
-                            <span>إرفاق صورة</span>
+                            <span>إرفاق صور</span>
                           </button>
                         ) : (
                           <span className="text-xs text-slate-400">—</span>
@@ -383,15 +391,35 @@ export default function ScrapLog() {
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-2 whitespace-nowrap">
+                          {isAdmin && scrapLog && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRevertTarget({
+                                  logId: scrapLog.id,
+                                  action: 'scrap',
+                                  tireSerialNumber: tire.serialNumber,
+                                  timestamp: scrapLog.timestamp || tire.scrappedAt,
+                                  notes: tire.scrapReason || scrapLog.notes,
+                                  vehiclePlate: sourceVehicle?.plateNumber || null,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors"
+                              title="إلغاء الإتلاف وحذف أثره نهائياً من السجل كأنه لم يحدث"
+                            >
+                              <Undo2 className="w-3.5 h-3.5" />
+                              <span>إلغاء (حذف السجل)</span>
+                            </button>
+                          )}
                           {isAdmin && (
                             <button
                               type="button"
                               onClick={() => setCancelScrapTire(tire)}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition-colors"
-                              title="إلغاء الإتلاف وإرجاع العجلة للمخزن أو إعادة تركيبها"
+                              title="استرجاع العجلة وتحديد وجهة مخصصة (المخزن أو مركبة أخرى)"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
-                              <span>إلغاء الإتلاف</span>
+                              <span>استرجاع مخصص</span>
                             </button>
                           )}
                           <button
@@ -419,10 +447,10 @@ export default function ScrapLog() {
             onClick={() => !savingPhoto && setEditingPhotoTire(null)}
             className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs"
           />
-          <div className="relative z-10 w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl p-6 space-y-5">
+          <div className="relative z-10 w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-base font-bold text-slate-900">صورة العجلة التالفة</h3>
+                <h3 className="text-base font-bold text-slate-900">صور العجلة التالفة</h3>
                 <p className="text-xs text-slate-500 font-mono mt-0.5">
                   #{editingPhotoTire.serialNumber} · {editingPhotoTire.brand}
                 </p>
@@ -441,9 +469,10 @@ export default function ScrapLog() {
               category="scrap"
               value={draftPhotoUrl}
               onChange={setDraftPhotoUrl}
-              label="صورة العجلة التالفة"
-              emptyActionText="اختيار أو التقاط صورة للعجلة التالفة"
+              label="صور العجلة التالفة"
+              emptyActionText="اختيار أو التقاط صور للعجلة التالفة"
               accent="rose"
+              multiple
             />
 
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
@@ -461,7 +490,7 @@ export default function ScrapLog() {
                 onClick={handleSaveScrapPhoto}
                 className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-xl transition-colors"
               >
-                {savingPhoto ? 'جاري الحفظ...' : 'حفظ الصورة'}
+                {savingPhoto ? 'جاري الحفظ...' : 'حفظ الصور'}
               </button>
             </div>
           </div>
@@ -469,7 +498,7 @@ export default function ScrapLog() {
       )}
 
       <ImageLightboxModal
-        imageUrl={lightboxImage?.url || null}
+        imageUrls={lightboxImage?.urls || null}
         title={lightboxImage?.title}
         subtitle={lightboxImage?.subtitle}
         onClose={() => setLightboxImage(null)}
@@ -487,6 +516,18 @@ export default function ScrapLog() {
               ? `تم إلغاء إتلاف العجلة #${serial} وإعادة تركيبها على المركبة ${result.vehiclePlate || ''} (${formatTirePosition(result.positionIndex, { short: true })})`
               : `تم إلغاء إتلاف العجلة #${serial} وإرجاعها إلى المخزن بنجاح`;
           setActionNotice({ message, vehicleId: result.vehicleId });
+          fetchScrapData();
+        }}
+      />
+
+      <RevertActionModal
+        target={revertTarget}
+        onClose={() => setRevertTarget(null)}
+        onReverted={(result) => {
+          setActionNotice({
+            message: result.summaryAr,
+            vehicleId: result.targetVehicleId || undefined,
+          });
           fetchScrapData();
         }}
       />

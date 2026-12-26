@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Download,
   FileSpreadsheet,
@@ -19,12 +20,13 @@ import {
   Package,
   RotateCcw,
   ClipboardCheck,
+  Receipt,
 } from 'lucide-react';
 import { format, startOfDay, startOfMonth, subDays, endOfDay, isValid } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import { db } from '../lib/dbClient';
 import { useAuth } from '../contexts/AuthContext';
-import { Driver, Tire, TireCondition, TireLog, Vehicle } from '../types';
+import { Driver, ReceivingVoucher, Tire, TireCondition, TireLog, Vehicle } from '../types';
 import { VEHICLE_LAYOUTS, VEHICLE_TYPE_OPTIONS, formatTirePosition } from '../constants/vehicleLayouts';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
 import {
@@ -36,9 +38,11 @@ import {
   downloadJsonReport,
   downloadMultiSectionCsvReport,
 } from '../lib/reportExports';
+import InvoiceDistributionReport from '../components/InvoiceDistributionReport';
 
 type ReportTab =
   | 'summary'
+  | 'invoices'
   | 'stock'
   | 'installations'
   | 'fleet'
@@ -79,6 +83,12 @@ const REPORT_TABS: Array<{
     label: 'الملخص التنفيذي',
     description: 'نظرة شاملة على جاهزية الأسطول وتوزيع العجلات وأنشطة الورشة',
     icon: BarChart3,
+  },
+  {
+    id: 'invoices',
+    label: 'تقرير الفواتير',
+    description: 'توزيع إطارات الفواتير حسب أول تركيب للمركبات والمتبقي في المخزن',
+    icon: Receipt,
   },
   {
     id: 'stock',
@@ -157,18 +167,40 @@ function getUniqueSortedValues(values: Array<string | null | undefined>): string
 
 export default function Reports() {
   const { storeName, profile, user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [tires, setTires] = useState<Tire[]>([]);
   const [logs, setLogs] = useState<TireLog[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [vouchers, setVouchers] = useState<ReceivingVoucher[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<ReportTab>('summary');
+  const validTabIds = useMemo(() => new Set<ReportTab>(REPORT_TABS.map((t) => t.id)), []);
+  const urlTabParam = searchParams.get('tab') as ReportTab | null;
+  const urlVouchersParam = searchParams.get('vouchers') || '';
+  const initialInvoiceVoucherIds = useMemo(
+    () =>
+      urlVouchersParam
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean),
+    [urlVouchersParam]
+  );
+
+  const [activeTab, setActiveTab] = useState<ReportTab>(() =>
+    urlTabParam && REPORT_TABS.some((t) => t.id === urlTabParam) ? urlTabParam : 'summary'
+  );
+
+  useEffect(() => {
+    if (urlTabParam && validTabIds.has(urlTabParam)) {
+      setActiveTab(urlTabParam);
+    }
+  }, [urlTabParam, validTabIds]);
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
   const [customStart, setCustomStart] = useState<string>(() =>
     format(subDays(new Date(), 30), 'yyyy-MM-dd')
@@ -227,11 +259,23 @@ export default function Reports() {
     setErrorMsg(null);
 
     try {
-      const [vehiclesRes, tiresRes, logsRes, driversRes] = await Promise.all([
+      const token = localStorage.getItem('auth_token') || '';
+      const [vehiclesRes, tiresRes, logsRes, driversRes, vouchersFetchRes] = await Promise.all([
         db.from('vehicles').select('*').order('created_at', { ascending: false }),
         db.from('tires').select('*').order('created_at', { ascending: false }),
         db.from('logs').select('*').order('timestamp', { ascending: false }),
         db.from('drivers').select('*').order('created_at', { ascending: false }),
+        fetch('/api/receiving-vouchers', {
+          headers: {
+            Authorization: token ? `Bearer ${token}` : '',
+          },
+        })
+          .then(async (res) => {
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) return { data: [] as ReceivingVoucher[] };
+            return { data: (body?.data || []) as ReceivingVoucher[] };
+          })
+          .catch(() => ({ data: [] as ReceivingVoucher[] })),
       ]);
 
       if (vehiclesRes.error || tiresRes.error || logsRes.error || driversRes.error) {
@@ -267,6 +311,7 @@ export default function Reports() {
           mileageAtInstall: t.mileageAtInstall ?? t.mileage_at_install ?? undefined,
           scrapReason: t.scrapReason ?? t.scrap_reason ?? null,
           scrappedAt: t.scrappedAt ?? t.scrapped_at ?? null,
+          receivingVoucherId: t.receivingVoucherId ?? t.receiving_voucher_id ?? null,
           createdAt: t.createdAt || t.created_at || '',
         })) as Tire[]
       );
@@ -293,6 +338,8 @@ export default function Reports() {
           createdAt: d.createdAt || d.created_at || '',
         })) as Driver[]
       );
+
+      setVouchers(vouchersFetchRes.data || []);
     } catch (err: any) {
       console.error('Error loading reports data:', err);
       setErrorMsg(err?.message || 'حدث خطأ أثناء تحميل بيانات التقارير');
@@ -305,7 +352,10 @@ export default function Reports() {
   useEffect(() => {
     fetchAllData();
 
-    return db.subscribe(['vehicles', 'tires', 'logs', 'drivers'], () => fetchAllData(true));
+    return db.subscribe(
+      ['vehicles', 'tires', 'logs', 'drivers', 'receiving_vouchers', 'receiving_voucher_items'],
+      () => fetchAllData(true)
+    );
   }, [fetchAllData]);
 
   // Date range calculation
@@ -1782,6 +1832,8 @@ export default function Reports() {
     switch (activeTab) {
       case 'summary':
         return vehicles.length + tires.length + periodLogs.length;
+      case 'invoices':
+        return vouchers.length;
       case 'stock':
         return stockRows.length;
       case 'installations':
@@ -1802,6 +1854,7 @@ export default function Reports() {
     vehicles.length,
     tires.length,
     periodLogs.length,
+    vouchers.length,
     stockRows.length,
     installationRows.length,
     fleetRows.length,
@@ -1812,27 +1865,62 @@ export default function Reports() {
     techRows.length,
   ]);
 
+  const handleTabSelect = useCallback(
+    (tabId: ReportTab) => {
+      setActiveTab(tabId);
+      setSearchQuery('');
+      const nextParams = new URLSearchParams(searchParams);
+      if (tabId === 'summary') {
+        nextParams.delete('tab');
+        nextParams.delete('vouchers');
+      } else {
+        nextParams.set('tab', tabId);
+        if (tabId !== 'invoices') {
+          nextParams.delete('vouchers');
+        }
+      }
+      setSearchParams(nextParams, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const handleInvoiceSelectionChange = useCallback(
+    (selectedIds: string[]) => {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set('tab', 'invoices');
+      if (selectedIds.length > 0) {
+        nextParams.set('vouchers', selectedIds.join(','));
+      } else {
+        nextParams.delete('vouchers');
+      }
+      setSearchParams(nextParams, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
   return (
-    <div className="space-y-6" dir="rtl">
-      {/* Print-only document header */}
-      <div className="hidden print:block border-b border-slate-300 pb-4 mb-6">
-        <div className="flex items-start justify-between">
-          <div>
-            <p className="text-xs font-bold text-indigo-700 mb-1">{workspaceName}</p>
-            <h1 className="text-2xl font-bold text-slate-900">
-              {activeTab === 'maintenance' && selectedMaintenanceVehicle
-                ? `سجل صيانة المركبة — ${selectedMaintenanceVehicle.plateNumber}`
-                : activeTabMeta.label}
-            </h1>
-            <p className="text-xs text-slate-600 mt-1">{activeTabMeta.description}</p>
-          </div>
-          <div className="text-left text-xs text-slate-600 space-y-1 tabular-nums">
-            <p>الفترة: {dateRange.label}</p>
-            <p>تاريخ الطباعة: {format(new Date(), 'yyyy/MM/dd HH:mm')}</p>
-            <p>أُعد بواسطة: {currentUserName}</p>
+    <div className="space-y-6 print:space-y-0" dir="rtl">
+      {/* Print-only document header (hidden on invoices tab so A4 sheet matches exact report design) */}
+      {activeTab !== 'invoices' && (
+        <div className="hidden print:block border-b border-slate-300 pb-4 mb-6">
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-xs font-bold text-indigo-700 mb-1">{workspaceName}</p>
+              <h1 className="text-2xl font-bold text-slate-900">
+                {activeTab === 'maintenance' && selectedMaintenanceVehicle
+                  ? `سجل صيانة المركبة — ${selectedMaintenanceVehicle.plateNumber}`
+                  : activeTabMeta.label}
+              </h1>
+              <p className="text-xs text-slate-600 mt-1">{activeTabMeta.description}</p>
+            </div>
+            <div className="text-left text-xs text-slate-600 space-y-1 tabular-nums">
+              <p>الفترة: {dateRange.label}</p>
+              <p>تاريخ الطباعة: {format(new Date(), 'yyyy/MM/dd HH:mm')}</p>
+              <p>أُعد بواسطة: {currentUserName}</p>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Screen Header */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 print:hidden">
@@ -1895,61 +1983,67 @@ export default function Reports() {
         </div>
       )}
 
-      {/* Date Range Control Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4 print:hidden">
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 ml-2">
-            <Calendar className="w-4 h-4 text-slate-400" />
-            <span>الفترة الزمنية</span>
+      {/* Date Range Control Bar (hidden on invoices tab) */}
+      {activeTab !== 'invoices' && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4 print:hidden">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 ml-2">
+              <Calendar className="w-4 h-4 text-slate-400" />
+              <span>الفترة الزمنية</span>
+            </div>
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl flex-wrap">
+              {DATE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setDatePreset(preset.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    datePreset === preset.id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl flex-wrap">
-            {DATE_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => setDatePreset(preset.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  datePreset === preset.id
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-        </div>
 
-        {datePreset === 'custom' ? (
-          <div className="flex items-center gap-3 flex-wrap">
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-              <span>من</span>
-              <input
-                type="date"
-                value={customStart}
-                onChange={(e) => setCustomStart(e.target.value)}
-                className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </label>
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
-              <span>إلى</span>
-              <input
-                type="date"
-                value={customEnd}
-                onChange={(e) => setCustomEnd(e.target.value)}
-                className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </label>
-          </div>
-        ) : (
-          <div className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
-            النطاق النشط: <span className="font-semibold text-slate-700">{dateRange.label}</span>
-          </div>
-        )}
-      </div>
+          {datePreset === 'custom' ? (
+            <div className="flex items-center gap-3 flex-wrap">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                <span>من</span>
+                <input
+                  type="date"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                <span>إلى</span>
+                <input
+                  type="date"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
+              النطاق النشط: <span className="font-semibold text-slate-700">{dateRange.label}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* KPI Summary Strip */}
-      <div className="bg-white border border-slate-200 rounded-2xl grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-200">
+      <div
+        className={`bg-white border border-slate-200 rounded-2xl grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-200 ${
+          activeTab === 'invoices' ? 'print:hidden' : ''
+        }`}
+      >
         {loading ? (
           Array.from({ length: 4 }).map((_, idx) => (
             <div key={idx} className="p-5 space-y-2.5 animate-pulse">
@@ -2007,10 +2101,7 @@ export default function Reports() {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  setSearchQuery('');
-                }}
+                onClick={() => handleTabSelect(tab.id)}
                 className={`inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'border-indigo-600 text-indigo-700'
@@ -2026,6 +2117,21 @@ export default function Reports() {
       </div>
 
       {/* Active Report Container */}
+      {activeTab === 'invoices' ? (
+        <InvoiceDistributionReport
+          vouchers={vouchers}
+          tires={tires}
+          logs={logs}
+          vehicles={vehicles}
+          drivers={drivers}
+          storeName={workspaceName}
+          preparedBy={currentUserName}
+          initialVoucherIds={initialInvoiceVoucherIds}
+          loading={loading}
+          onNotify={notifyDownload}
+          onSelectionChange={handleInvoiceSelectionChange}
+        />
+      ) : (
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden print:border-none print:rounded-none">
         {/* Report Action & Export Toolbar */}
         <div className="p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4 print:hidden">
@@ -3051,8 +3157,10 @@ export default function Reports() {
           </div>
         )}
       </section>
+      )}
 
       {/* Quick Download Shelf for All Reports */}
+      {activeTab !== 'invoices' && (
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden print:hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
@@ -3078,29 +3186,46 @@ export default function Reports() {
                 <p className="text-xs text-slate-500 truncate">{tab.description}</p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleDownloadCsv(tab.id)}
-                  disabled={loading}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Excel / CSV</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDownloadHtml(tab.id)}
-                  disabled={loading}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>ملخص للطباعة</span>
-                </button>
+                {tab.id === 'invoices' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleTabSelect('invoices');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#9b1c1c] bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Receipt className="w-3.5 h-3.5" />
+                    <span>فتح تقرير الفواتير</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadCsv(tab.id)}
+                      disabled={loading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Excel / CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadHtml(tab.id)}
+                      disabled={loading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>ملخص للطباعة</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           ))}
         </div>
       </section>
+      )}
     </div>
   );
 }

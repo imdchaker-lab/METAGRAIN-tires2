@@ -1,0 +1,1048 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>تقرير توزيع إطارات الفواتير (أول تركيب والمخزن) - المخزن الرئيسي</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 12mm 10mm 14mm 10mm;
+      @bottom-right {
+        content: "صفحة " counter(page) " من " counter(pages);
+        font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+        font-size: 9pt;
+        color: #475569;
+      }
+    }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body {
+      font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+      background: #f1f5f9;
+      color: #111827;
+      margin: 0;
+      padding: 20px;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    .sheet {
+      max-width: 900px;
+      margin: 0 auto;
+      background: #ffffff;
+      padding: 18px 20px 24px;
+      box-shadow: 0 2px 12px rgba(15, 23, 42, 0.08);
+    }
+    .top-strip {
+      background: #f7c593;
+      color: #8b1e1e;
+      padding: 8px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 800;
+      font-size: 13px;
+      margin-bottom: 4px;
+    }
+    .top-edition {
+      font-size: 11px;
+      font-weight: 700;
+      color: #7c2d12;
+      font-variant-numeric: tabular-nums;
+    }
+    .title-banner {
+      background: #9b1c1c;
+      color: #ffffff;
+      text-align: center;
+      padding: 9px 14px;
+    }
+    .title-banner h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+    }
+    .title-sub {
+      margin-top: 3px;
+      font-size: 10.5px;
+      color: #fde8e8;
+      font-weight: 500;
+    }
+    .col-header-table, .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-variant-numeric: tabular-nums;
+    }
+    .col-header-table th {
+      background: #c85a11;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 7px 8px;
+      text-align: right;
+      border: none;
+    }
+    .col-inv { width: 17%; text-align: right; }
+    .col-vch { width: 17%; text-align: right; }
+    .col-date { width: 13%; text-align: center; }
+    .col-qty { width: 10%; text-align: center; font-weight: 700; }
+    .col-serials { width: 43%; text-align: right; word-break: break-word; }
+    .col-header-table th.col-date,
+    .col-header-table th.col-qty { text-align: center; }
+
+    .tire-group {
+      margin-top: 14px;
+    }
+    .tire-banner {
+      background: #f9cfa6;
+      border: 1.5px solid #9b1c1c;
+      color: #7f1d1d;
+      font-weight: 800;
+      font-size: 13px;
+      padding: 6px 12px;
+      margin-bottom: 6px;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    .subgroup {
+      margin-bottom: 6px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .subgroup-header {
+      padding: 5px 8px 4px;
+      border-bottom: 1px solid #cbd5e1;
+      font-weight: 800;
+      font-size: 11.5px;
+      color: #0f172a;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .subgroup-stock .subgroup-header {
+      background: #fff7ed;
+      color: #9a3412;
+      border-bottom-color: #fdba74;
+    }
+    .subgroup-scrap .subgroup-header {
+      background: #fef2f2;
+      color: #991b1b;
+      border-bottom-color: #fca5a5;
+    }
+    .driver-sep {
+      color: #94a3b8;
+      font-weight: 600;
+    }
+    .driver-name {
+      color: #334155;
+      font-weight: 700;
+    }
+    .data-table td {
+      padding: 5px 8px;
+      font-size: 10.5px;
+      color: #1e293b;
+      vertical-align: top;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .subtotal-row td {
+      background: #dfdfdf;
+      color: #0f172a;
+      font-weight: 800;
+      padding: 5px 8px;
+      border-bottom: none;
+    }
+    .group-total-table {
+      margin-top: 2px;
+    }
+    .group-total-row td {
+      background: #c4c4c4;
+      color: #0f172a;
+      font-weight: 800;
+      font-size: 11px;
+      padding: 6px 8px;
+      border-bottom: none;
+    }
+    .group-breakdown {
+      font-size: 10px;
+      font-weight: 700;
+      color: #334155;
+      text-align: left;
+    }
+    .grand-total-table {
+      margin-top: 14px;
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .grand-total-table td {
+      background: #c85a11;
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 12.5px;
+      padding: 8px 10px;
+    }
+    .grand-breakdown {
+      text-align: left;
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff7ed;
+    }
+    .doc-footer {
+      margin-top: 16px;
+      padding-top: 8px;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      font-size: 9.5px;
+      color: #64748b;
+    }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .sheet { max-width: none; padding: 0; box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="top-strip">
+      <span>المخزن الرئيسي</span>
+      <span class="top-edition">تاريخ الإصدار : 26/12/2026</span>
+    </div>
+
+    <div class="title-banner">
+      <h1>تقرير توزيع إطارات الفواتير (أول تركيب والمخزن)</h1>
+      <div class="title-sub">
+        الفواتير المختارة: RCV-20261210-001 &nbsp;·&nbsp; من 10/10/2026 إلى 21/12/2026
+      </div>
+    </div>
+
+    <table class="col-header-table">
+      <thead>
+        <tr>
+          <th class="col-inv">رقم الفاتورة</th>
+          <th class="col-vch">رقم الوصل</th>
+          <th class="col-date">التاريخ</th>
+          <th class="col-qty">الكمية</th>
+          <th class="col-serials">الأرقام التسلسلية</th>
+        </tr>
+      </thead>
+    </table>
+
+    
+        <section class="tire-group">
+          <div class="tire-banner">
+            إطار CRAMBO 315/80 R22.5 — Continental
+          </div>
+          
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">61.525.39</span>
+                <span class="driver-sep">—</span><span class="driver-name">فرج محمد</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">21/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708651623 ، 3708800557</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">133.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">زايدي العمري</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">18/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708711223 ، 3708711233</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">162.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">بكاكرة عبد الله</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">21/11/2026</td>
+                <td class="col-qty">1</td>
+                <td class="col-serials">3708668620</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">1</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">178.522.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">سعيد غمام</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">18/10/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708668476 ، 3708668594</td>
+              </tr>
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">29/10/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708668466 ، 3708668472</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">4</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">211.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">تجاني سمينة</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">10/10/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708651626 ، 3708668590</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">213.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">شيحي عبد الغني</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">04/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708651630 ، 3708668614</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">5578.524.39</span>
+                <span class="driver-sep">—</span><span class="driver-name">مطوري عدنان</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">26/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708651624 ، 3708711837</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup subgroup-stock ">
+              <div class="subgroup-header">
+                <span class="plate-label">في المخزن (لم تُركّب بعد)</span>
+                
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">10/12/2026</td>
+                <td class="col-qty">35</td>
+                <td class="col-serials">3708651244 ، 3708651253 ، 3708651529 ، 3708651534 ، 3708651535 ، 3708651541 ، 3708651548 ، 3708651619 ، 3708651620 ، 3708651627 ، 3708651634 ، 3708651637 ، 3708651643 ، 3708651645 ، 3708651655 ، 3708651670 ، 3708667959 ، 3708668462 ، 3708668600 ، 3708668622 ، 3708668623 ، 3708668650 ، 3708711217 ، 3708711235 ، 3708711238 ، 3708711243 ، 3708711250 ، 3708711254 ، 3708711353 ، 3708711829 ، 3708711839 ، 3708712136 ، 3708800501 ، 3708800611 ، 3708800696</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المتبقي في المخزن</td>
+                    <td class="col-qty">35</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          <table class="data-table group-total-table">
+            <tbody>
+              <tr class="group-total-row">
+                <td class="col-inv" colspan="3">مجموع الصنف — CRAMBO 315/80 R22.5 — Continental</td>
+                <td class="col-qty">50</td>
+                <td class="col-serials group-breakdown">مركّبة أول مرة: 15  ·  بالمخزن: 35</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+        <section class="tire-group">
+          <div class="tire-banner">
+            إطار RUTIE 315/80 R22.5 — Continental
+          </div>
+          
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">53.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">لبيهي مسعود</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">22/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708661852 ، 3708680041</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">61.525.39</span>
+                <span class="driver-sep">—</span><span class="driver-name">فرج محمد</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">05/12/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708772923 ، 3708772926</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">62.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">زوخ نصر الدين</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">07/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662399 ، 3708772952</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">69.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">صحرة مسعود</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">14/10/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662107 ، 3708680008</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">77.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">بته محمد</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">26/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708680016 ، 3708773490</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">85.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">بوسته سليم</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">21/12/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708705599 ، 3708774480</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">132.525.39</span>
+                <span class="driver-sep">—</span><span class="driver-name">مقيرحي عبد الرزاق</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">05/12/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708772950 ، 3708774768</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">133.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">زايدي العمري</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">16/12/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708680049 ، 3708774755</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">ـ152.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">غمام محمد</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">19/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708772960 ، 3708773471</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">156.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">ثريات محمد الفاتح</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">18/10/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662410 ، 3708662414</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">158.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">حكوم خزاني</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">12/10/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662085 ، 3708680037</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">162.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">بكاكرة عبد الله</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">21/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662393 ، 3708680036</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">164.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">شراحي محمد</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">06/12/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662092 ، 3708706321</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">168.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">لخويمس رضا</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">07/12/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708773460 ، 3708774574</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">172.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">موساوي محمد صالح</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">29/10/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708680313 ، 3708772955</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">176.522.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">بصديق يوسف</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">28/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708705572 ، 3708774532</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">180.522.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">شطي نجيب</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">14/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662093 ، 3708662100</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">192.522.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">طريلي صديق</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">30/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708773483 ، 3708774173</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">197.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">دقة يوسف</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">08/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708705578 ، 3708705880</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">209.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">بادي عبد المالك</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">16/11/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662404 ، 3708680371</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">213.525.16</span>
+                <span class="driver-sep">—</span><span class="driver-name">شيحي عبد الغني</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">14/12/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708774509 ، 3708774804</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">860.525.39</span>
+                
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">26/10/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662078 ، 3708705574</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">864.525.39</span>
+                
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">24/10/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662079 ، 3708662105</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">866.525.39</span>
+                <span class="driver-sep">—</span><span class="driver-name">داودي موسى</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">20/12/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708772941 ، 3708774528</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="subgroup  ">
+              <div class="subgroup-header">
+                <span class="plate-label">4993.524.39</span>
+                <span class="driver-sep">—</span><span class="driver-name">عظامو فاضل الله</span>
+              </div>
+              <table class="data-table">
+                <tbody>
+                  
+              <tr>
+                <td class="col-inv">—</td>
+                <td class="col-vch">RCV-20261210-001</td>
+                <td class="col-date">18/10/2026</td>
+                <td class="col-qty">2</td>
+                <td class="col-serials">3708662411 ، 3708662438</td>
+              </tr>
+                  <tr class="subtotal-row">
+                    <td class="col-inv" colspan="3">مجموع المركبة</td>
+                    <td class="col-qty">2</td>
+                    <td class="col-serials"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          <table class="data-table group-total-table">
+            <tbody>
+              <tr class="group-total-row">
+                <td class="col-inv" colspan="3">مجموع الصنف — RUTIE 315/80 R22.5 — Continental</td>
+                <td class="col-qty">50</td>
+                <td class="col-serials group-breakdown">مركّبة أول مرة: 50</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+    <table class="grand-total-table">
+      <tbody>
+        <tr>
+          <td class="col-inv" colspan="3">المجموع العام :</td>
+          <td class="col-qty">100</td>
+          <td class="col-serials grand-breakdown">مركّبة أول مرة: 65  ·  بالمخزن: 35</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="doc-footer">
+      <span>المخزن الرئيسي — نظام إدارة ورشة إطارات الشاحنات</span>
+      <span>أُعد بواسطة: مدير النظام · 26/12/2026</span>
+    </div>
+  </div>
+</body>
+</html>

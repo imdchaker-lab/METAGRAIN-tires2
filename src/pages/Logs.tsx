@@ -1,14 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { db } from '../lib/dbClient';
+import { useAuth } from '../contexts/AuthContext';
 import { TireLog } from '../types';
-import { History, User, Clock, Disc, Truck, ExternalLink, Search } from 'lucide-react';
+import { User, Clock, Disc, Search, Undo2, CheckCircle2, X } from 'lucide-react';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
+import RevertActionModal, { RevertLogTarget } from '../components/RevertActionModal';
+import { getLatestRevertibleLogIds } from '../lib/revertLogAction';
 
 export default function Logs() {
+  const { isAdmin } = useAuth();
   const [logs, setLogs] = useState<TireLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [revertTarget, setRevertTarget] = useState<RevertLogTarget | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const fetchLogs = async () => {
     const { data, error } = await db
@@ -38,8 +44,10 @@ export default function Logs() {
   useEffect(() => {
     fetchLogs();
 
-    return db.subscribe(['logs'], fetchLogs);
+    return db.subscribe(['logs', 'tires'], fetchLogs);
   }, []);
+
+  const latestRevertibleIds = useMemo(() => getLatestRevertibleLogIds(logs), [logs]);
 
   const filteredLogs = logs.filter(log => 
     log.tireSerialNumber?.toLowerCase().includes(search.toLowerCase()) ||
@@ -68,6 +76,25 @@ export default function Logs() {
         </div>
       </div>
 
+      {actionNotice && (
+        <div
+          dir="rtl"
+          className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-bold flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>{actionNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="p-1 text-emerald-600 hover:bg-emerald-100 rounded-lg transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full text-right" dir="rtl">
@@ -79,16 +106,19 @@ export default function Logs() {
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">السائق</th>
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">رقم العجلة</th>
                 <th className="px-6 py-4 text-sm font-bold text-slate-700">الملاحظات</th>
+                {isAdmin && (
+                  <th className="px-6 py-4 text-sm font-bold text-slate-700">إلغاء العملية</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-slate-500">جاري تحميل السجلات...</td>
+                  <td colSpan={isAdmin ? 7 : 6} className="px-6 py-12 text-center text-slate-500">جاري تحميل السجلات...</td>
                 </tr>
               ) : filteredLogs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-slate-500">
+                  <td colSpan={isAdmin ? 7 : 6} className="px-6 py-12 text-center text-slate-500">
                     {search ? 'لم يتم العثور على نتائج تطابق بحثك' : 'لا توجد سجلات حالياً'}
                   </td>
                 </tr>
@@ -139,12 +169,46 @@ export default function Logs() {
                   <td className="px-6 py-4">
                     <p className="text-sm text-slate-600 max-w-md whitespace-normal leading-relaxed">{log.notes || '-'}</p>
                   </td>
+                  {isAdmin && (
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      {latestRevertibleIds.has(log.id) ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevertTarget({
+                              logId: log.id,
+                              action: log.action,
+                              tireSerialNumber: log.tireSerialNumber,
+                              timestamp: log.timestamp,
+                              notes: log.notes,
+                            })
+                          }
+                          title="إلغاء هذه العملية وإزالة أثرها من السجل كأنها لم تحدث"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors"
+                        >
+                          <Undo2 className="w-3.5 h-3.5" />
+                          <span>إلغاء العملية</span>
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-300">—</span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      <RevertActionModal
+        target={revertTarget}
+        onClose={() => setRevertTarget(null)}
+        onReverted={(result) => {
+          setActionNotice(result.summaryAr);
+          fetchLogs();
+        }}
+      />
     </div>
   );
 }

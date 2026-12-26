@@ -196,7 +196,12 @@ export default function Inventory() {
       setAddFormError(null);
     } catch (error: any) {
       console.error('Error adding tire:', error);
-      setAddFormError('حدث خطأ أثناء إضافة الإطار: ' + (error.message || ''));
+      const errMsg = error?.message || '';
+      setAddFormError(
+        errMsg.includes('الرقم التسلسلي')
+          ? errMsg
+          : 'حدث خطأ أثناء إضافة الإطار: ' + errMsg
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -889,10 +894,11 @@ export default function Inventory() {
                   category="scrap"
                   value={scrapImageUrl}
                   onChange={setScrapImageUrl}
-                  label="صورة العجلة التالفة (اختياري)"
-                  emptyActionText="رفع أو التقاط صورة للعجلة التالفة"
+                  label="صور العجلة التالفة (اختياري)"
+                  emptyActionText="رفع أو التقاط صور للعجلة التالفة"
                   accent="rose"
                   compact
+                  multiple
                 />
 
                 <div className="flex gap-3 pt-2">

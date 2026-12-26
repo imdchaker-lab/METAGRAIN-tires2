@@ -1,16 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { db } from '../lib/dbClient';
 import { Tire, TireCondition, TireLog, Vehicle } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { TIRE_CONDITION_OPTIONS, getTireConditionMeta } from '../constants/tireConditions';
 import { formatTirePosition } from '../constants/vehicleLayouts';
-import { History, ArrowRight, Truck, Calendar, User, Disc, ChevronLeft, Search, Eye, Pencil, RotateCcw } from 'lucide-react';
+import { History, ArrowRight, Truck, Calendar, User, Disc, ChevronLeft, Search, Eye, Pencil, RotateCcw, Camera, X, Undo2, CheckCircle2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { format } from 'date-fns';
 import ImageLightboxModal from '../components/ImageLightboxModal';
+import ImageUploadField from '../components/ImageUploadField';
 import EditInstallDateModal, { EditInstallDateTarget } from '../components/EditInstallDateModal';
 import CancelScrapModal from '../components/CancelScrapModal';
+import RevertActionModal, { RevertLogTarget } from '../components/RevertActionModal';
+import { getLatestRevertibleLogIds, getRevertActionTitle } from '../lib/revertLogAction';
+import { parseImageUrls } from '../lib/imageUrls';
 
 export default function TireHistory() {
   const { id } = useParams();
@@ -20,9 +24,20 @@ export default function TireHistory() {
   const [logs, setLogs] = useState<TireLog[]>([]);
   const [vehicles, setVehicles] = useState<Record<string, Vehicle>>({});
   const [loading, setLoading] = useState(true);
-  const [showScrapPhoto, setShowScrapPhoto] = useState(false);
+  const [scrapPhotoIndex, setScrapPhotoIndex] = useState<number | null>(null);
+  const [isEditingScrapPhotos, setIsEditingScrapPhotos] = useState(false);
+  const [draftScrapPhotos, setDraftScrapPhotos] = useState<string | null>(null);
+  const [savingScrapPhotos, setSavingScrapPhotos] = useState(false);
   const [editInstallDateTarget, setEditInstallDateTarget] = useState<EditInstallDateTarget | null>(null);
   const [showCancelScrapModal, setShowCancelScrapModal] = useState(false);
+  const [revertTarget, setRevertTarget] = useState<RevertLogTarget | null>(null);
+  const [revertNotice, setRevertNotice] = useState<string | null>(null);
+
+  const latestRevertibleIds = useMemo(() => getLatestRevertibleLogIds(logs), [logs]);
+  const latestRevertibleLog = useMemo(
+    () => logs.find((l) => latestRevertibleIds.has(l.id)) || null,
+    [logs, latestRevertibleIds]
+  );
 
   const fetchData = useCallback(async () => {
     if (!id) return;
@@ -180,6 +195,25 @@ export default function TireHistory() {
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
+          {isAdmin && latestRevertibleLog && (
+            <button
+              type="button"
+              onClick={() =>
+                setRevertTarget({
+                  logId: latestRevertibleLog.id,
+                  action: latestRevertibleLog.action,
+                  tireSerialNumber: tire.serialNumber,
+                  timestamp: latestRevertibleLog.timestamp,
+                  notes: latestRevertibleLog.notes,
+                })
+              }
+              title="إلغاء آخر عملية وإزالة أثرها من السجل كأنها لم تحدث"
+              className="px-4 py-2 rounded-2xl font-bold text-sm bg-rose-600 hover:bg-rose-700 text-white shadow-md shadow-rose-600/20 flex items-center gap-2 transition-colors"
+            >
+              <Undo2 className="w-4 h-4" />
+              <span>{getRevertActionTitle(latestRevertibleLog.action)} (كأنه لم يحدث)</span>
+            </button>
+          )}
           {isAdmin && tire.status === 'scrap' && (
             <button
               type="button"
@@ -187,7 +221,7 @@ export default function TireHistory() {
               className="px-4 py-2 rounded-2xl font-bold text-sm bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20 flex items-center gap-2 transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
-              <span>إلغاء الإتلاف</span>
+              <span>استرجاع مخصص</span>
             </button>
           )}
           <div className={cn(
@@ -200,6 +234,22 @@ export default function TireHistory() {
           </div>
         </div>
       </div>
+
+      {revertNotice && (
+        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-bold flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>{revertNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRevertNotice(null)}
+            className="p-1 text-emerald-600 hover:bg-emerald-100 rounded-lg transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Basic Stats Card */}
@@ -295,26 +345,81 @@ export default function TireHistory() {
                 </div>
               );
             })()}
-            {tire.scrapImageUrl && (
-              <div className="bg-rose-50/60 border border-rose-100 p-4 rounded-2xl col-span-2 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-rose-800">صورة العجلة التالفة</p>
-                    {tire.scrapReason && (
-                      <p className="text-xs text-rose-700 mt-0.5">السبب: {tire.scrapReason}</p>
-                    )}
+            {(() => {
+              const scrapImages = parseImageUrls(tire.scrapImageUrl);
+              if (scrapImages.length === 0 && !(tire.status === 'scrap' && isTech)) {
+                return null;
+              }
+              return (
+                <div className="bg-rose-50/60 border border-rose-100 p-4 rounded-2xl col-span-2 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-rose-800">
+                        {scrapImages.length > 1
+                          ? `صور العجلة التالفة (${scrapImages.length})`
+                          : 'صور العجلة التالفة'}
+                      </p>
+                      {tire.scrapReason && (
+                        <p className="text-xs text-rose-700 mt-0.5">السبب: {tire.scrapReason}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {scrapImages.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setScrapPhotoIndex(0)}
+                          className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>
+                            {scrapImages.length > 1
+                              ? `عرض الصور (${scrapImages.length})`
+                              : 'عرض الصورة'}
+                          </span>
+                        </button>
+                      )}
+                      {isTech && tire.status === 'scrap' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftScrapPhotos(tire.scrapImageUrl || null);
+                            setIsEditingScrapPhotos(true);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>{scrapImages.length > 0 ? 'إضافة / تعديل' : 'إرفاق صور'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowScrapPhoto(true)}
-                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>عرض الصورة</span>
-                  </button>
+
+                  {scrapImages.length > 0 && (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                      {scrapImages.map((url, idx) => (
+                        <button
+                          key={`${url}-${idx}`}
+                          type="button"
+                          onClick={() => setScrapPhotoIndex(idx)}
+                          className="group relative aspect-square rounded-xl overflow-hidden border border-rose-200 bg-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                          title={`معاينة الصورة ${idx + 1}`}
+                        >
+                          <img
+                            src={url}
+                            alt={`صورة العجلة التالفة ${idx + 1}`}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            referrerPolicy="no-referrer"
+                          />
+                          <span className="absolute bottom-1 right-1 px-1.5 py-0.5 text-[10px] font-bold bg-slate-900/75 text-white rounded">
+                            {idx + 1}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
         </div>
 
@@ -361,6 +466,25 @@ export default function TireHistory() {
                           </div>
                           
                           <div className="flex items-center gap-2 flex-wrap">
+                            {isAdmin && latestRevertibleIds.has(log.id) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevertTarget({
+                                    logId: log.id,
+                                    action: log.action,
+                                    tireSerialNumber: tire.serialNumber,
+                                    timestamp: log.timestamp,
+                                    notes: log.notes,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors"
+                                title="إلغاء هذه العملية وحذفها من السجل كأنها لم تحدث"
+                              >
+                                <Undo2 className="w-3 h-3" />
+                                <span>إلغاء العملية</span>
+                              </button>
+                            )}
                             {isAdmin && (log.action === 'install' || log.action === 'rotate') && (
                               <button
                                 type="button"
@@ -444,11 +568,83 @@ export default function TireHistory() {
         </div>
       </div>
       <ImageLightboxModal
-        imageUrl={showScrapPhoto ? tire.scrapImageUrl || null : null}
-        title={`صورة العجلة التالفة #${tire.serialNumber}`}
+        imageUrls={scrapPhotoIndex !== null ? parseImageUrls(tire.scrapImageUrl) : null}
+        initialIndex={scrapPhotoIndex ?? 0}
+        title={`صور العجلة التالفة #${tire.serialNumber}`}
         subtitle={`${tire.brand} · ${tire.size}${tire.scrapReason ? ` — ${tire.scrapReason}` : ''}`}
-        onClose={() => setShowScrapPhoto(false)}
+        onClose={() => setScrapPhotoIndex(null)}
       />
+      {isEditingScrapPhotos && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" dir="rtl">
+          <div
+            onClick={() => !savingScrapPhotos && setIsEditingScrapPhotos(false)}
+            className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs"
+          />
+          <div className="relative z-10 w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">صور العجلة التالفة</h3>
+                <p className="text-xs text-slate-500 font-mono mt-0.5">
+                  #{tire.serialNumber} · {tire.brand}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingScrapPhotos}
+                onClick={() => setIsEditingScrapPhotos(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <ImageUploadField
+              category="scrap"
+              value={draftScrapPhotos}
+              onChange={setDraftScrapPhotos}
+              label="صور العجلة التالفة"
+              emptyActionText="اختيار أو التقاط صور للعجلة التالفة"
+              accent="rose"
+              multiple
+            />
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={savingScrapPhotos}
+                onClick={() => setIsEditingScrapPhotos(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition-colors"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={savingScrapPhotos}
+                onClick={async () => {
+                  if (!isTech || savingScrapPhotos) return;
+                  setSavingScrapPhotos(true);
+                  try {
+                    const { error } = await db
+                      .from('tires')
+                      .update({ scrapImageUrl: draftScrapPhotos || null })
+                      .eq('id', tire.id);
+                    if (error) throw error;
+                    setIsEditingScrapPhotos(false);
+                    await fetchData();
+                  } catch (err) {
+                    console.error('Failed to update scrap photos:', err);
+                  } finally {
+                    setSavingScrapPhotos(false);
+                  }
+                }}
+                className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-xl transition-colors"
+              >
+                {savingScrapPhotos ? 'جاري الحفظ...' : 'حفظ الصور'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <EditInstallDateModal
         target={editInstallDateTarget}
         onClose={() => setEditInstallDateTarget(null)}
@@ -460,6 +656,14 @@ export default function TireHistory() {
         onClose={() => setShowCancelScrapModal(false)}
         onSuccess={() => {
           setShowCancelScrapModal(false);
+          fetchData();
+        }}
+      />
+      <RevertActionModal
+        target={revertTarget}
+        onClose={() => setRevertTarget(null)}
+        onReverted={(result) => {
+          setRevertNotice(result.summaryAr);
           fetchData();
         }}
       />
