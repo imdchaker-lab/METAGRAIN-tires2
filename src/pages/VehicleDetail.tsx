@@ -3,7 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../lib/dbClient';
 import { Vehicle, Tire, TireCondition, TireLog, UserProfile, Driver } from '../types';
 import { useAuth } from '../contexts/AuthContext';
-import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil, Package, ShieldCheck, ArrowLeftRight, Truck, Search, Undo2 } from 'lucide-react';
+import { ChevronRight, ArrowLeft, Disc, History, User, Save, X, PlusCircle, FileText, ClipboardList, Calendar, MapPin, Trash2, AlertTriangle, RefreshCw, ScanBarcode, Pencil, Package, ShieldCheck, ArrowLeftRight, Truck, Search, Undo2, Printer } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
 import TruckVisual from '../components/TruckVisual';
@@ -35,7 +35,7 @@ export default function VehicleDetail() {
   const [searchParams, setSearchParams] = useSearchParams();
   const installTireId = searchParams.get('installTireId');
   
-  const { user, profile, isTech, isAdmin, isMaintenanceManager } = useAuth();
+  const { user, profile, isTech, isAdmin, isMaintenanceManager, storeName } = useAuth();
   const navigate = useNavigate();
   
   const [vehicle, setVehicle] = useState<Vehicle | null>(null);
@@ -980,7 +980,8 @@ export default function VehicleDetail() {
   const layout = VEHICLE_LAYOUTS[vehicle.layoutType];
 
   return (
-    <div className="space-y-8 pb-20">
+    <div className="space-y-8 pb-20 print:pb-0 print:space-y-0">
+      <div className={cn('space-y-8', isReportModalOpen && 'print:hidden')}>
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -1434,6 +1435,7 @@ export default function VehicleDetail() {
             </div>
           </div>
         </div>
+      </div>
       </div>
 
       {/* Delete Vehicle Confirmation/Warning Modal */}
@@ -2588,158 +2590,324 @@ export default function VehicleDetail() {
       {/* Vehicle Report Modal */}
       <AnimatePresence>
         {isReportModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div 
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 print:static print:inset-auto print:p-0 print:block">
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsReportModalOpen(false)}
-              className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" 
+              className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm print:hidden"
             />
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0, y: 20 }}
+            <motion.div
+              initial={{ scale: 0.96, opacity: 0, y: 14 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 20 }}
-              className="relative w-full max-w-4xl bg-white rounded-[2.5rem] shadow-2xl p-0 overflow-hidden max-h-[90vh] flex flex-col"
+              exit={{ scale: 0.96, opacity: 0, y: 14 }}
+              className="relative w-full max-w-4xl bg-white rounded-2xl border border-slate-200 shadow-2xl p-0 overflow-hidden max-h-[92vh] flex flex-col print:max-w-none print:max-h-none print:border-0 print:shadow-none print:rounded-none print:overflow-visible"
               dir="rtl"
             >
-              <div className="p-8 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white z-10">
-                <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 bg-indigo-600 rounded-2xl flex items-center justify-center text-white shadow-xl shadow-indigo-200">
-                    <FileText className="w-7 h-7" />
-                  </div>
-                  <div>
-                    <h2 className="text-2xl font-black text-slate-900 tracking-tight">تقرير حالة المركبة</h2>
-                    <p className="text-sm text-slate-500 font-medium">{vehicle.plateNumber} • {layout?.name}</p>
-                  </div>
+              {/* Action Toolbar (Hidden in Print) */}
+              <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden">
+                <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <FileText className="w-4 h-4 text-[#9b1c1c]" />
+                  <span>تقرير حالة المركبة</span>
+                  <span aria-hidden="true" className="text-slate-400">
+                    /
+                  </span>
+                  <span className="font-mono text-[#9b1c1c]">{vehicle.plateNumber}</span>
                 </div>
-                <button onClick={() => setIsReportModalOpen(false)} className="p-3 hover:bg-slate-100 rounded-full transition-colors">
-                  <X className="w-6 h-6 text-slate-400" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-3.5 py-2 bg-[#9b1c1c] hover:bg-[#7f1d1d] text-white text-xs font-bold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>طباعة التقرير</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsReportModalOpen(false)}
+                    className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg transition-colors"
+                    aria-label="إغلاق"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-8 space-y-8">
-                {/* Top Summary Tiles */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <div className="p-6 bg-slate-50 rounded-3xl border border-slate-100">
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">السائق المعين</p>
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700">
-                        <User className="w-5 h-5" />
-                      </div>
-                      <span className="font-black text-slate-800 text-lg">{drivers.find(d => d.id === vehicle.driverId)?.name || 'غير محدد'}</span>
-                    </div>
-                  </div>
-                  <div className="p-6 bg-slate-50 rounded-3xl border border-slate-100">
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">حالة العجلات</p>
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700">
-                        <Disc className="w-5 h-5" />
-                      </div>
-                      <div className="flex items-baseline gap-1">
-                        <span className="font-black text-slate-800 text-lg">{Object.keys(tires).length}</span>
-                        <span className="text-xs text-slate-500">/ {layout?.axles.reduce((acc, a) => acc + a.tireCount, 0)} عجلة مركبة</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="p-6 bg-slate-50 rounded-3xl border border-slate-100">
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">آخر إجراء صيانة</p>
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center text-amber-700">
-                        <History className="w-5 h-5" />
-                      </div>
-                      <span className="font-black text-slate-800 text-sm">
-                        {logs.length > 0 && logs[0].timestamp
-                          ? format(new Date(logs[0].timestamp), 'yyyy/MM/dd') 
-                          : 'لا يوجد سجل'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+              {/* Official Printable A4 Report Sheet */}
+              <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-100/70 print:bg-white print:overflow-visible print:p-0">
+                {(() => {
+                  const totalCapacity = layout?.axles.reduce((acc, a) => acc + a.tireCount, 0) || 0;
+                  const mountedEntries = (Object.entries(tires) as [string, Tire][]).sort(
+                    ([a], [b]) => parseInt(a) - parseInt(b)
+                  );
+                  const mountedCount = mountedEntries.length;
+                  const emptyAxleSlots = Math.max(0, totalCapacity - mountedAxlePositions.length);
+                  const driverName = drivers.find((d) => d.id === vehicle.driverId)?.name || 'غير محدد';
+                  const recentLogs = logs.slice(0, 5);
+                  const lastLogDate =
+                    logs.length > 0 && logs[0].timestamp
+                      ? format(new Date(logs[0].timestamp), 'dd/MM/yyyy')
+                      : 'لا يوجد سجل';
+                  const getActionLabel = (action: TireLog['action']) => {
+                    switch (action) {
+                      case 'install':
+                        return 'تركيب';
+                      case 'remove':
+                        return 'فك';
+                      case 'scrap':
+                        return 'إتلاف';
+                      case 'rotate':
+                        return 'تدوير';
+                      case 'add':
+                        return 'إضافة';
+                      case 'delete':
+                        return 'حذف';
+                      default:
+                        return 'تحديث';
+                    }
+                  };
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                  {/* Tire Status List */}
-                  <div className="space-y-4">
-                    <h3 className="text-lg font-black text-slate-900 border-r-4 border-indigo-600 pr-4">جرد الإطارات الحالي</h3>
-                    <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
-                      <table className="w-full text-right">
-                        <thead>
-                          <tr className="bg-slate-50 border-b border-slate-100">
-                            <th className="p-4 text-[10px] font-bold text-slate-400">الموضع</th>
-                            <th className="p-4 text-[10px] font-bold text-slate-400">الرقم التسلسلي</th>
-                            <th className="p-4 text-[10px] font-bold text-slate-400">الماركة</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-50">
-                          {(Object.entries(tires) as [string, Tire][]).length > 0 ? (
-                            (Object.entries(tires) as [string, Tire][]).sort(([a], [b]) => parseInt(a) - parseInt(b)).map(([pos, tire]) => (
-                              <tr key={tire.id}>
-                                <td className="p-4 text-xs font-bold text-slate-900">{formatTirePosition(parseInt(pos), { short: true })}</td>
-                                <td className="p-4 text-xs font-mono font-bold text-indigo-600">{tire.serialNumber}</td>
-                                <td className="p-4 text-xs text-slate-600">{tire.brand}</td>
-                              </tr>
-                            ))
-                          ) : (
-                            <tr><td colSpan={3} className="p-8 text-center text-xs text-slate-400">لا توجد إطارات</td></tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
+                  return (
+                    <article
+                      dir="rtl"
+                      lang="ar"
+                      className="invoice-report-sheet bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden print:border-0 print:shadow-none print:rounded-none [print-color-adjust:exact] [-webkit-print-color-adjust:exact]"
+                    >
+                      {/* Top Peach Strip */}
+                      <div className="bg-[#f7c593] px-5 py-2.5 flex items-center justify-between gap-4 border-b border-[#e5a86d]">
+                        <span className="font-extrabold text-sm md:text-base tracking-wide text-[#8b1e1e]">
+                          {storeName || 'ورشة إطارات الشاحنات'}
+                        </span>
+                        <span className="text-xs font-bold text-[#7c2d12] tabular-nums">
+                          تاريخ الإصدار : {format(new Date(), 'dd/MM/yyyy')}
+                        </span>
+                      </div>
 
-                  {/* Recent History Preview */}
-                  <div className="space-y-4">
-                    <h3 className="text-lg font-black text-slate-900 border-r-4 border-amber-500 pr-4">آخر 5 إجراءات صيانة</h3>
-                    <div className="space-y-3">
-                      {logs.slice(0, 5).map((log) => (
-                        <div key={log.id} className="p-4 bg-white border border-slate-100 rounded-2xl flex items-center gap-4 hover:border-slate-200 transition-colors shadow-sm">
-                          <div className={cn(
-                            "w-8 h-8 rounded-lg flex items-center justify-center shrink-0",
-                            log.action === 'install' || log.action === 'add' ? "bg-green-100 text-green-700" : 
-                            log.action === 'remove' || log.action === 'delete' || log.action === 'scrap' ? "bg-red-100 text-red-700" :
-                            log.action === 'rotate' ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"
-                          )}>
-                             <div className="scale-75">
-                                {log.action === 'install' || log.action === 'add' ? <PlusCircle className="w-5 h-5" /> : 
-                                 log.action === 'remove' || log.action === 'delete' ? <X className="w-5 h-5" /> :
-                                 log.action === 'scrap' ? <Trash2 className="w-5 h-5" /> :
-                                 log.action === 'rotate' ? <RefreshCw className="w-5 h-5" /> : <Save className="w-5 h-5" />}
-                             </div>
+                      {/* Dark Maroon Title Banner */}
+                      <div className="bg-[#9b1c1c] text-white px-5 py-3 text-center">
+                        <h2 className="text-base md:text-lg font-extrabold tracking-tight">
+                          تقرير حالة المركبة — {vehicle.plateNumber}
+                        </h2>
+                        <p className="text-[11px] text-[#fde8e8] mt-1">
+                          {vehicle.brand ? `${vehicle.brand} · ` : ''}
+                          {layout?.name || vehicle.layoutType}
+                          {` · المركّبة: ${mountedCount} (المحاور: ${mountedAxlePositions.length}/${totalCapacity} · الاحتياطي: ${mountedSparePositions.length})`}
+                        </p>
+                      </div>
+
+                      <div className="p-4 md:p-5 space-y-5 print:p-3">
+                        {/* Warm Summary KPI Cards */}
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <div className="bg-[#fff7ed] border border-[#f7c593] border-t-[3px] border-t-[#9b1c1c] rounded-lg p-3.5">
+                            <p className="text-[11px] font-bold text-[#7c2d12]">السائق المعين</p>
+                            <p className="text-base font-extrabold text-slate-900 mt-1">{driverName}</p>
                           </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-xs font-bold text-slate-900 truncate">
-                              {log.action === 'install' ? 'تركيب' :
-                               log.action === 'remove' ? 'فك' :
-                               log.action === 'scrap' ? 'إتلاف' :
-                               log.action === 'rotate' ? 'تدوير' :
-                               log.action === 'add' ? 'إضافة' :
-                               log.action === 'delete' ? 'حذف' : 'تحديث'} في {formatTirePosition(log.positionIndex)}
-                              {log.tireSerialNumber && log.tireSerialNumber !== 'N/A' && <span className="mr-1 text-indigo-600"> (#{log.tireSerialNumber})</span>}
+                          <div className="bg-[#fff7ed] border border-[#f7c593] border-t-[3px] border-t-[#9b1c1c] rounded-lg p-3.5">
+                            <p className="text-[11px] font-bold text-[#7c2d12]">حالة العجلات</p>
+                            <p className="text-base font-extrabold text-slate-900 mt-1 tabular-nums">
+                              {mountedCount}{' '}
+                              <span className="text-xs font-semibold text-slate-600">
+                                / {totalCapacity} موضع أساسي
+                                {mountedSparePositions.length > 0
+                                  ? ` (+${mountedSparePositions.length} احتياطي)`
+                                  : ''}
+                              </span>
                             </p>
-                            <p className="text-[10px] text-slate-400 font-medium">بواسطة: {log.techName}</p>
                           </div>
-                          <div className="text-left">
-                            <p className="text-[10px] text-slate-500 font-bold whitespace-nowrap">
-                              {log.timestamp ? format(new Date(log.timestamp), 'yyyy/MM/dd') : ''}
+                          <div className="bg-[#fff7ed] border border-[#f7c593] border-t-[3px] border-t-[#9b1c1c] rounded-lg p-3.5">
+                            <p className="text-[11px] font-bold text-[#7c2d12]">آخر إجراء صيانة</p>
+                            <p className="text-base font-extrabold text-slate-900 mt-1 tabular-nums">
+                              {lastLogDate}
                             </p>
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+
+                        {/* Section 1: Current Mounted Tires Inventory */}
+                        <div>
+                          <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] px-3.5 py-2 flex items-center justify-between gap-3 mb-2">
+                            <h3 className="text-xs md:text-sm font-extrabold text-[#7f1d1d]">
+                              جرد الإطارات الحالي
+                            </h3>
+                            <span className="text-[11px] font-bold text-[#7f1d1d] tabular-nums">
+                              {mountedCount} عجلة
+                            </span>
+                          </div>
+                          <div className="overflow-x-auto border border-[#e2e8f0]">
+                            <table className="w-full text-right border-collapse text-xs">
+                              <thead>
+                                <tr className="bg-[#c85a11] text-white font-bold">
+                                  <th className="py-2.5 px-3">الموضع</th>
+                                  <th className="py-2.5 px-3">الرقم التسلسلي</th>
+                                  <th className="py-2.5 px-3">الماركة</th>
+                                  <th className="py-2.5 px-3">المقاس</th>
+                                  <th className="py-2.5 px-3">الحالة الفنية</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200">
+                                {mountedEntries.length > 0 ? (
+                                  mountedEntries.map(([pos, tire]) => (
+                                    <tr key={tire.id} className="even:bg-[#fffbf7] hover:bg-[#fff7ed]">
+                                      <td className="py-2 px-3 font-bold text-slate-900 whitespace-nowrap">
+                                        {formatTirePosition(parseInt(pos), { short: true })}
+                                      </td>
+                                      <td className="py-2 px-3 font-mono font-bold text-[#9b1c1c]">
+                                        {tire.serialNumber}
+                                      </td>
+                                      <td className="py-2 px-3 font-medium text-slate-800">
+                                        {tire.brand}
+                                      </td>
+                                      <td className="py-2 px-3 font-mono text-slate-700">
+                                        {tire.size}
+                                      </td>
+                                      <td className="py-2 px-3 text-slate-700">
+                                        {getTireConditionMeta(tire.condition).label}
+                                      </td>
+                                    </tr>
+                                  ))
+                                ) : (
+                                  <tr>
+                                    <td colSpan={5} className="py-6 text-center text-xs text-slate-500">
+                                      لا توجد إطارات مركبة حالياً على هذه المركبة
+                                    </td>
+                                  </tr>
+                                )}
+                              </tbody>
+                              <tfoot>
+                                <tr className="bg-[#dfdfdf] font-extrabold text-slate-900 border-t border-slate-300">
+                                  <td colSpan={3} className="py-2 px-3 text-right">
+                                    إجمالي الإطارات المركّبة حالياً
+                                  </td>
+                                  <td colSpan={2} className="py-2 px-3 text-left tabular-nums">
+                                    {mountedCount} عجلة ({emptyAxleSlots} موضع شاغر)
+                                  </td>
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
+                        </div>
+
+                        {/* Section 2: Last 5 Maintenance Actions */}
+                        <div>
+                          <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] px-3.5 py-2 flex items-center justify-between gap-3 mb-2">
+                            <h3 className="text-xs md:text-sm font-extrabold text-[#7f1d1d]">
+                              آخر 5 إجراءات صيانة
+                            </h3>
+                            <span className="text-[11px] font-bold text-[#7f1d1d] tabular-nums">
+                              {recentLogs.length} من أصل {logs.length} سجل
+                            </span>
+                          </div>
+                          <div className="overflow-x-auto border border-[#e2e8f0]">
+                            <table className="w-full text-right border-collapse text-xs">
+                              <thead>
+                                <tr className="bg-[#c85a11] text-white font-bold">
+                                  <th className="py-2.5 px-3">التاريخ</th>
+                                  <th className="py-2.5 px-3">نوع الإجراء</th>
+                                  <th className="py-2.5 px-3">الموضع</th>
+                                  <th className="py-2.5 px-3">الرقم التسلسلي</th>
+                                  <th className="py-2.5 px-3">الفني</th>
+                                  <th className="py-2.5 px-3">الملاحظات</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200">
+                                {recentLogs.length > 0 ? (
+                                  recentLogs.map((log) => (
+                                    <tr key={log.id} className="even:bg-[#fffbf7] hover:bg-[#fff7ed]">
+                                      <td className="py-2 px-3 tabular-nums whitespace-nowrap text-slate-700">
+                                        {log.timestamp
+                                          ? format(new Date(log.timestamp), 'dd/MM/yyyy')
+                                          : '—'}
+                                      </td>
+                                      <td className="py-2 px-3 font-bold text-slate-900 whitespace-nowrap">
+                                        {getActionLabel(log.action)}
+                                      </td>
+                                      <td className="py-2 px-3 text-slate-800 whitespace-nowrap">
+                                        {formatTirePosition(log.positionIndex, { short: true })}
+                                      </td>
+                                      <td className="py-2 px-3 font-mono font-bold text-[#9b1c1c]">
+                                        {log.tireSerialNumber && log.tireSerialNumber !== 'N/A'
+                                          ? log.tireSerialNumber
+                                          : '—'}
+                                      </td>
+                                      <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
+                                        {log.techName || '—'}
+                                      </td>
+                                      <td className="py-2 px-3 text-slate-600">
+                                        {log.notes || '—'}
+                                      </td>
+                                    </tr>
+                                  ))
+                                ) : (
+                                  <tr>
+                                    <td colSpan={6} className="py-6 text-center text-xs text-slate-500">
+                                      لا توجد إجراءات صيانة مسجلة لهذه المركبة
+                                    </td>
+                                  </tr>
+                                )}
+                              </tbody>
+                              <tfoot>
+                                <tr className="bg-[#dfdfdf] font-extrabold text-slate-900 border-t border-slate-300">
+                                  <td colSpan={4} className="py-2 px-3 text-right">
+                                    إجمالي إجراءات الصيانة المسجلة للمركبة
+                                  </td>
+                                  <td colSpan={2} className="py-2 px-3 text-left tabular-nums">
+                                    {logs.length} عملية
+                                  </td>
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
+                        </div>
+
+                        {/* Grand Total Bar */}
+                        <div className="bg-[#c85a11] text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs md:text-sm font-extrabold">
+                          <span>
+                            ملخص المركبة ({vehicle.plateNumber}) : {mountedCount} عجلة مركّبة
+                          </span>
+                          <span className="text-[#fff7ed] text-[11px] md:text-xs font-bold tabular-nums">
+                            المحاور: {mountedAxlePositions.length}/{totalCapacity} · الاحتياطي:{' '}
+                            {mountedSparePositions.length} · الشواغر: {emptyAxleSlots} · سجل الصيانة:{' '}
+                            {logs.length}
+                          </span>
+                        </div>
+
+                        {/* Official Document Footer */}
+                        <div className="pt-3 border-t border-[#e2e8f0] flex items-center justify-between text-[11px] text-slate-500">
+                          <span>
+                            {storeName || 'ورشة إطارات الشاحنات'} — نظام إدارة ورشة إطارات الشاحنات
+                          </span>
+                          <span className="tabular-nums">
+                            إعداد: {profile?.name || user?.email || 'المستخدم'} ·{' '}
+                            {format(new Date(), 'dd/MM/yyyy')}
+                          </span>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })()}
               </div>
 
-              <div className="p-8 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                  تم إنشاء هذا التقرير بتاريخ {format(new Date(), 'yyyy/MM/dd HH:mm')}
+              {/* Modal Footer (Hidden in Print) */}
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0 print:hidden">
+                <p className="text-xs font-medium text-slate-500 tabular-nums">
+                  تم إنشاء هذا التقرير بتاريخ {format(new Date(), 'dd/MM/yyyy - HH:mm')}
                 </p>
-                <div className="flex gap-3">
-                  <button 
-                    onClick={() => window.print()}
-                    className="px-6 py-2.5 bg-indigo-600 text-white rounded-xl text-sm font-bold shadow-lg shadow-indigo-100 hover:bg-indigo-700 transition-all"
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsReportModalOpen(false)}
+                    className="px-4 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-bold transition-colors"
                   >
-                    طباعة التقرير
+                    إغلاق
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-5 py-2 bg-[#9b1c1c] hover:bg-[#7f1d1d] text-white rounded-lg text-xs font-bold transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>طباعة التقرير</span>
                   </button>
                 </div>
               </div>

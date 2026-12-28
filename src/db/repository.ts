@@ -69,9 +69,12 @@ const columnMaps: Record<TableName, Record<string, any>> = {
   profiles: {
     id: users.id,
     uid: users.uid,
+    username: users.username,
     email: users.email,
     name: users.name,
     role: users.role,
+    allowedSystems: users.allowedSystems,
+    allowed_systems: users.allowedSystems,
     created_at: users.createdAt,
     createdAt: users.createdAt,
   },
@@ -282,12 +285,18 @@ function normalizeInsertPayload(table: TableName, item: any) {
 
   if (table === 'profiles') {
     const email = String(item.email || '').toLowerCase();
+    const rawAllowed = String(item.allowedSystems ?? item.allowed_systems ?? 'both');
+    const allowedSystems =
+      rawAllowed === 'both' || rawAllowed === 'tires' || rawAllowed === 'maintenance'
+        ? rawAllowed
+        : 'both';
     return {
       uid: item.uid || crypto.randomUUID(),
       username: item.username ? String(item.username).toLowerCase() : null,
       email,
       name: String(item.name || ''),
       role: String(item.role || 'tech'),
+      allowedSystems,
       createdAt,
     };
   }
@@ -392,6 +401,12 @@ function normalizeUpdatePayload(table: TableName, payload: any) {
     if (payload.name !== undefined) out.name = payload.name;
     if (payload.email !== undefined) out.email = String(payload.email).toLowerCase();
     if (payload.role !== undefined) out.role = payload.role;
+    if (payload.allowedSystems !== undefined || payload.allowed_systems !== undefined) {
+      const rawAllowed = String(payload.allowedSystems ?? payload.allowed_systems ?? 'both');
+      if (rawAllowed === 'both' || rawAllowed === 'tires' || rawAllowed === 'maintenance') {
+        out.allowedSystems = rawAllowed;
+      }
+    }
   } else if (table === 'drivers') {
     if (payload.name !== undefined) out.name = payload.name;
     if (payload.phone !== undefined) out.phone = payload.phone;
@@ -615,6 +630,7 @@ export async function executeDbQuery(params: QueryParams) {
         email: string;
         name: string;
         role: string;
+        allowedSystems: string;
         createdAt: Date;
       };
       const upserted = await db
@@ -626,6 +642,7 @@ export async function executeDbQuery(params: QueryParams) {
             email: val.email,
             name: val.name,
             role: val.role,
+            allowedSystems: val.allowedSystems,
           },
         })
         .returning();

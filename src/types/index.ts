@@ -87,9 +87,11 @@ export interface TireLog {
 
 export interface UserProfile {
   uid: string;
+  username?: string | null;
   name: string;
   email: string;
   role: 'admin' | 'tech' | 'maintenance_manager';
+  allowedSystems?: 'both' | 'tires' | 'maintenance';
   createdAt?: string; // ISO string
   created_at?: string;
 }

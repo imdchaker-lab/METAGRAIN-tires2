@@ -43,7 +43,7 @@ export default function Users() {
     if (!isSystemAdmin) return;
     fetchUsers();
 
-    return db.subscribe(['profiles'], fetchUsers);
+    return db.subscribe(['profiles', 'users'], fetchUsers);
   }, [isSystemAdmin]);
 
   const handleUpdateRole = async (uid: string, role: UserProfile['role']) => {

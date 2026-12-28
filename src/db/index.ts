@@ -72,11 +72,13 @@ const SCHEMA_DDL = `
     "email" text NOT NULL UNIQUE,
     "name" text NOT NULL,
     "role" text DEFAULT 'tech' NOT NULL,
+    "allowed_systems" text DEFAULT 'both' NOT NULL,
     "password_hash" text,
     "created_at" timestamp DEFAULT now() NOT NULL
   );
 
   ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "username" text;
+  ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "allowed_systems" text DEFAULT 'both' NOT NULL;
   ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "password_hash" text;
 
   CREATE TABLE IF NOT EXISTS "drivers" (

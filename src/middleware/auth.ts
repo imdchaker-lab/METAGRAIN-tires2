@@ -17,9 +17,11 @@ export interface AuthRequest extends Request {
   dbUser?: {
     id: number;
     uid: string;
+    username: string | null;
     email: string;
     name: string;
     role: string;
+    allowedSystems: string;
     createdAt: Date;
   };
 }
@@ -46,9 +48,11 @@ export const requireAuth = async (
     req.dbUser = {
       id: dbUser.id,
       uid: dbUser.uid,
+      username: dbUser.username ?? null,
       email: dbUser.email,
       name: dbUser.name,
       role: dbUser.role,
+      allowedSystems: dbUser.allowedSystems || 'both',
       createdAt: dbUser.createdAt,
     };
     next();

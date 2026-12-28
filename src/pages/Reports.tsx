@@ -1898,30 +1898,86 @@ export default function Reports() {
     [searchParams, setSearchParams]
   );
 
+  const editionStr = useMemo(() => format(new Date(), 'dd/MM/yyyy'), []);
+
+  const brandTotals = useMemo(
+    () =>
+      brandBreakdown.reduce(
+        (acc, b) => ({
+          total: acc.total + b.total,
+          mounted: acc.mounted + b.mounted,
+          stock: acc.stock + b.stock,
+          scrap: acc.scrap + b.scrap,
+        }),
+        { total: 0, mounted: 0, stock: 0, scrap: 0 }
+      ),
+    [brandBreakdown]
+  );
+
+  const fleetTotals = useMemo(
+    () =>
+      fleetRows.reduce(
+        (acc, r) => ({
+          mountedCount: acc.mountedCount + r.mountedCount,
+          totalSlots: acc.totalSlots + r.totalSlots,
+          emptySlots: acc.emptySlots + r.emptySlots,
+          alertCount: acc.alertCount + r.alertCount,
+        }),
+        { mountedCount: 0, totalSlots: 0, emptySlots: 0, alertCount: 0 }
+      ),
+    [fleetRows]
+  );
+
+  const inventoryTotals = useMemo(
+    () =>
+      inventoryRows.reduce(
+        (acc, r) => ({
+          mounted: acc.mounted + (r.status === 'mounted' ? 1 : 0),
+          stock: acc.stock + (r.status === 'stock' ? 1 : 0),
+          scrap: acc.scrap + (r.status === 'scrap' ? 1 : 0),
+        }),
+        { mounted: 0, stock: 0, scrap: 0 }
+      ),
+    [inventoryRows]
+  );
+
+  const techTotals = useMemo(
+    () =>
+      techRows.reduce(
+        (acc, r) => ({
+          install: acc.install + r.install,
+          remove: acc.remove + r.remove,
+          rotate: acc.rotate + r.rotate,
+          add: acc.add + r.add,
+          scrap: acc.scrap + r.scrap,
+          total: acc.total + r.total,
+        }),
+        { install: 0, remove: 0, rotate: 0, add: 0, scrap: 0, total: 0 }
+      ),
+    [techRows]
+  );
+
+  const driverTotals = useMemo(
+    () =>
+      driverRows.reduce(
+        (acc, r) => ({
+          vehiclesCount: acc.vehiclesCount + r.vehiclesCount,
+          mountedTiresCount: acc.mountedTiresCount + r.mountedTiresCount,
+        }),
+        { vehiclesCount: 0, mountedTiresCount: 0 }
+      ),
+    [driverRows]
+  );
+
+  const activeSheetTitle =
+    activeTab === 'maintenance' && selectedMaintenanceVehicle
+      ? `سجل صيانة المركبة — ${selectedMaintenanceVehicle.plateNumber}`
+      : activeTab === 'summary'
+      ? 'الملخص التنفيذي الشامل لورشة الإطارات'
+      : activeTabMeta.label;
+
   return (
     <div className="space-y-6 print:space-y-0" dir="rtl">
-      {/* Print-only document header (hidden on invoices tab so A4 sheet matches exact report design) */}
-      {activeTab !== 'invoices' && (
-        <div className="hidden print:block border-b border-slate-300 pb-4 mb-6">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-xs font-bold text-indigo-700 mb-1">{workspaceName}</p>
-              <h1 className="text-2xl font-bold text-slate-900">
-                {activeTab === 'maintenance' && selectedMaintenanceVehicle
-                  ? `سجل صيانة المركبة — ${selectedMaintenanceVehicle.plateNumber}`
-                  : activeTabMeta.label}
-              </h1>
-              <p className="text-xs text-slate-600 mt-1">{activeTabMeta.description}</p>
-            </div>
-            <div className="text-left text-xs text-slate-600 space-y-1 tabular-nums">
-              <p>الفترة: {dateRange.label}</p>
-              <p>تاريخ الطباعة: {format(new Date(), 'yyyy/MM/dd HH:mm')}</p>
-              <p>أُعد بواسطة: {currentUserName}</p>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Screen Header */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 print:hidden">
         <div>
@@ -1936,7 +1992,7 @@ export default function Reports() {
             type="button"
             onClick={() => fetchAllData(true)}
             disabled={refreshing || loading}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-[#fff7ed] hover:border-[#f7c593] rounded-xl text-sm font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
           >
             <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             <span>تحديث البيانات</span>
@@ -1945,7 +2001,7 @@ export default function Reports() {
             type="button"
             onClick={() => handleDownloadHtml('summary')}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#9b1c1c] hover:bg-[#7f1d1d] text-white rounded-xl text-sm font-bold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
             <span>تنزيل الملخص الشامل</span>
@@ -1987,8 +2043,8 @@ export default function Reports() {
       {activeTab !== 'invoices' && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4 print:hidden">
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 ml-2">
-              <Calendar className="w-4 h-4 text-slate-400" />
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 ml-2">
+              <Calendar className="w-4 h-4 text-[#9b1c1c]" />
               <span>الفترة الزمنية</span>
             </div>
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl flex-wrap">
@@ -1999,8 +2055,8 @@ export default function Reports() {
                   onClick={() => setDatePreset(preset.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     datePreset === preset.id
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-[#9b1c1c] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-[#9b1c1c]'
                   }`}
                 >
                   {preset.label}
@@ -2017,7 +2073,7 @@ export default function Reports() {
                   type="date"
                   value={customStart}
                   onChange={(e) => setCustomStart(e.target.value)}
-                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c85a11] focus:bg-white"
                 />
               </label>
               <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
@@ -2026,24 +2082,20 @@ export default function Reports() {
                   type="date"
                   value={customEnd}
                   onChange={(e) => setCustomEnd(e.target.value)}
-                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c85a11] focus:bg-white"
                 />
               </label>
             </div>
           ) : (
             <div className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
-              النطاق النشط: <span className="font-semibold text-slate-700">{dateRange.label}</span>
+              النطاق النشط: <span className="font-semibold text-[#7f1d1d]">{dateRange.label}</span>
             </div>
           )}
         </div>
       )}
 
-      {/* KPI Summary Strip */}
-      <div
-        className={`bg-white border border-slate-200 rounded-2xl grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-200 ${
-          activeTab === 'invoices' ? 'print:hidden' : ''
-        }`}
-      >
+      {/* KPI Summary Strip (always hidden on print so A4 sheet prints cleanly) */}
+      <div className="bg-white border border-slate-200 rounded-2xl grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-200 print:hidden">
         {loading ? (
           Array.from({ length: 4 }).map((_, idx) => (
             <div key={idx} className="p-5 space-y-2.5 animate-pulse">
@@ -2104,8 +2156,8 @@ export default function Reports() {
                 onClick={() => handleTabSelect(tab.id)}
                 className={`inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   isActive
-                    ? 'border-indigo-600 text-indigo-700'
-                    : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+                    ? 'border-[#9b1c1c] text-[#9b1c1c]'
+                    : 'border-transparent text-slate-500 hover:text-[#7f1d1d] hover:border-[#f7c593]'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -2132,1099 +2184,1786 @@ export default function Reports() {
           onSelectionChange={handleInvoiceSelectionChange}
         />
       ) : (
-      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden print:border-none print:rounded-none">
-        {/* Report Action & Export Toolbar */}
-        <div className="p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4 print:hidden">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              {activeTab === 'maintenance' && selectedMaintenanceVehicle
-                ? `سجل صيانة المركبة — ${selectedMaintenanceVehicle.plateNumber}`
-                : activeTabMeta.label}
-            </h2>
-            <p className="text-xs text-slate-500 mt-1 tabular-nums">
-              {activeTabMeta.description} · {activeRecordCount} سجل
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => handleDownloadCsv(activeTab)}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>تصدير Excel (CSV)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDownloadHtml(activeTab)}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              <FileText className="w-4 h-4" />
-              <span>ملف منسق (HTML)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDownloadJson(activeTab)}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              <FileJson className="w-4 h-4" />
-              <span>JSON</span>
-            </button>
-            <button
-              type="button"
-              onClick={handlePrint}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              <Printer className="w-4 h-4" />
-              <span>طباعة / PDF</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Contextual Filter Row */}
-        {activeTab !== 'summary' && (
-          <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center gap-3 flex-wrap print:hidden">
-            <div className="relative flex-1 min-w-[210px] max-w-sm">
-              <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={
-                  activeTab === 'stock'
-                    ? 'بحث بالرقم التسلسلي أو الماركة أو المقاس...'
-                    : activeTab === 'installations'
-                    ? 'بحث برقم العجلة، رقم لوحة المركبة، الماركة أو الفني...'
-                    : activeTab === 'maintenance'
-                    ? 'بحث برقم العجلة، الفني، السائق أو الملاحظات...'
-                    : activeTab === 'scrap'
-                    ? 'بحث برقم العجلة، السبب، الفني أو المركبة...'
-                    : 'تصفية سريعة داخل التقرير...'
-                }
-                className="w-full pr-10 pl-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-
-            {activeTab === 'stock' && (
-              <>
-                <select
-                  value={stockBrandFilter}
-                  onChange={(e) => setStockBrandFilter(e.target.value)}
-                  aria-label="تصفية عجلات المخزن حسب الماركة"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل الماركات</option>
-                  {stockBrands.map((brand) => (
-                    <option key={brand} value={brand}>
-                      {brand}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={stockSizeFilter}
-                  onChange={(e) => setStockSizeFilter(e.target.value)}
-                  aria-label="تصفية عجلات المخزن حسب المقاس"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل المقاسات</option>
-                  {stockSizes.map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={stockConditionFilter}
-                  onChange={(e) => setStockConditionFilter(e.target.value)}
-                  aria-label="تصفية عجلات المخزن حسب الحالة"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل الحالات</option>
-                  {TIRE_CONDITION_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
-
-            {activeTab === 'installations' && (
-              <>
-                <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => setInstallViewMode('history')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      installViewMode === 'history'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    كل عمليات التركيب
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInstallViewMode('mounted_only')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      installViewMode === 'mounted_only'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    المركبة حالياً فقط
-                  </button>
-                </div>
-                <select
-                  value={installVehicleFilter}
-                  onChange={(e) => setInstallVehicleFilter(e.target.value)}
-                  aria-label="تصفية سجل التركيب حسب المركبة"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">جميع المركبات ({vehicles.length})</option>
-                  {vehicles.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.plateNumber} — {VEHICLE_TYPE_LABELS[v.type] || v.type}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={installBrandFilter}
-                  onChange={(e) => setInstallBrandFilter(e.target.value)}
-                  aria-label="تصفية سجل التركيب حسب الماركة"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل الماركات</option>
-                  {allBrands.map((brand) => (
-                    <option key={brand} value={brand}>
-                      {brand}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={installSizeFilter}
-                  onChange={(e) => setInstallSizeFilter(e.target.value)}
-                  aria-label="تصفية سجل التركيب حسب المقاس"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل المقاسات</option>
-                  {allSizes.map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={installTechFilter}
-                  onChange={(e) => setInstallTechFilter(e.target.value)}
-                  aria-label="تصفية سجل التركيب حسب الفني"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل الفنيين</option>
-                  {installTechNames.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
-
-            {activeTab === 'fleet' && (
-              <select
-                value={vehicleTypeFilter}
-                onChange={(e) => setVehicleTypeFilter(e.target.value)}
-                aria-label="تصفية حسب نوع المركبة"
-                className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              >
-                <option value="all">جميع الأنواع</option>
-                {VEHICLE_TYPE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.shortLabel}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {activeTab === 'inventory' && (
-              <>
-                <select
-                  value={tireStatusFilter}
-                  onChange={(e) => setTireStatusFilter(e.target.value)}
-                  aria-label="تصفية حسب وضع العجلة"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل الأوضاع</option>
-                  <option value="mounted">مركبة على مركبة</option>
-                  <option value="stock">في المخزن</option>
-                  <option value="scrap">متلفة</option>
-                </select>
-                <select
-                  value={inventoryBrandFilter}
-                  onChange={(e) => setInventoryBrandFilter(e.target.value)}
-                  aria-label="تصفية حسب الماركة"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل الماركات</option>
-                  {allBrands.map((brand) => (
-                    <option key={brand} value={brand}>
-                      {brand}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={inventorySizeFilter}
-                  onChange={(e) => setInventorySizeFilter(e.target.value)}
-                  aria-label="تصفية حسب المقاس"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل المقاسات</option>
-                  {allSizes.map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={tireConditionFilter}
-                  onChange={(e) => setTireConditionFilter(e.target.value)}
-                  aria-label="تصفية حسب الحالة الفنية"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل الحالات الفنية</option>
-                  {TIRE_CONDITION_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
-
-            {activeTab === 'maintenance' && (
-              <>
-                <select
-                  value={maintenanceVehicleFilter}
-                  onChange={(e) => setMaintenanceVehicleFilter(e.target.value)}
-                  aria-label="اختر المركبة"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">جميع المركبات ({vehicles.length})</option>
-                  {vehicles.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.plateNumber} — {VEHICLE_TYPE_LABELS[v.type] || v.type}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={logActionFilter}
-                  onChange={(e) => setLogActionFilter(e.target.value)}
-                  aria-label="تصفية حسب نوع الإجراء"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل الإجراءات</option>
-                  {Object.entries(LOG_ACTION_LABELS).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
-
-            {activeTab === 'scrap' && (
-              <>
-                <select
-                  value={scrapSourceFilter}
-                  onChange={(e) => setScrapSourceFilter(e.target.value)}
-                  aria-label="تصفية سجل الإتلاف حسب المصدر"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل المصادر</option>
-                  <option value="stock">المخزن فقط</option>
-                  {vehicles.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      مركبة: {v.plateNumber}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={scrapBrandFilter}
-                  onChange={(e) => setScrapBrandFilter(e.target.value)}
-                  aria-label="تصفية سجل الإتلاف حسب الماركة"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل الماركات</option>
-                  {scrapBrands.map((brand) => (
-                    <option key={brand} value={brand}>
-                      {brand}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={scrapSizeFilter}
-                  onChange={(e) => setScrapSizeFilter(e.target.value)}
-                  aria-label="تصفية سجل الإتلاف حسب المقاس"
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">كل المقاسات</option>
-                  {scrapSizes.map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
-
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={resetActiveTabFilters}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 rounded-xl transition-colors whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>إعادة ضبط</span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Selected Vehicle Summary Banner inside Maintenance Tab */}
-        {activeTab === 'maintenance' && selectedMaintenanceVehicle && (
-          <div className="px-5 py-3 bg-indigo-50/60 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2 text-slate-700 tabular-nums">
-              <span className="font-bold text-indigo-900">
-                المركبة: {selectedMaintenanceVehicle.plateNumber}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {VEHICLE_TYPE_LABELS[selectedMaintenanceVehicle.type] ||
-                  selectedMaintenanceVehicle.type}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {VEHICLE_LAYOUTS[selectedMaintenanceVehicle.layoutType]?.name ||
-                  selectedMaintenanceVehicle.layoutType}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                السائق:{' '}
-                {selectedMaintenanceVehicle.driverId
-                  ? driversById[selectedMaintenanceVehicle.driverId]?.name || 'غير معين'
-                  : 'غير معين'}
-              </span>
-            </div>
-            <span className="font-semibold text-indigo-700 tabular-nums">
-              {maintenanceRows.length} عملية مطابقة للتنزيل
-            </span>
-          </div>
-        )}
-
-        {/* Report Body */}
-        {loading ? (
-          <div className="p-8 space-y-3 animate-pulse">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="h-10 bg-slate-100 rounded-lg" />
-            ))}
-          </div>
-        ) : activeTab === 'summary' ? (
-          <div className="divide-y divide-slate-200">
-            <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-slate-200">
-              <div className="p-6">
-                <div className="flex items-baseline justify-between mb-4">
-                  <h3 className="text-sm font-bold text-slate-900">توزيع العجلات النشطة حسب الحالة</h3>
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    {mountedTires.length + stockTires.length} عجلة نشطة
-                  </span>
-                </div>
-                <div className="space-y-4">
-                  {conditionBreakdown.map((item) => {
-                    const barColor =
-                      item.value === 'new'
-                        ? 'bg-emerald-600'
-                        : item.value === 'used'
-                        ? 'bg-indigo-600'
-                        : item.value === 'worn'
-                        ? 'bg-amber-500'
-                        : 'bg-rose-600';
-                    return (
-                      <div key={item.value} className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-700">{item.label}</span>
-                          <span className="text-slate-600 tabular-nums">
-                            {item.count} عجلة ({item.pct}%)
-                          </span>
-                        </div>
-                        <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${barColor}`}
-                            style={{ width: `${item.pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="p-6">
-                <div className="flex items-baseline justify-between mb-4">
-                  <h3 className="text-sm font-bold text-slate-900">توزيع عمليات الصيانة بالفترة</h3>
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    {periodLogs.length} عملية
-                  </span>
-                </div>
-                <div className="space-y-3">
-                  {Object.entries(LOG_ACTION_LABELS).map(([key, label]) => {
-                    const count = kpis.actionCounts[key as keyof typeof kpis.actionCounts] || 0;
-                    const pct =
-                      periodLogs.length > 0 ? Math.round((count / periodLogs.length) * 100) : 0;
-                    return (
-                      <div
-                        key={key}
-                        className="flex items-center justify-between text-xs py-1 border-b border-slate-100 last:border-b-0"
-                      >
-                        <span className="font-medium text-slate-700">{label}</span>
-                        <span className="text-slate-600 tabular-nums">
-                          <strong className="text-slate-900">{count}</strong> · {pct}%
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className="p-6">
-              <div className="flex items-baseline justify-between mb-4">
-                <h3 className="text-sm font-bold text-slate-900">ملخص المخزون والأسطول حسب الماركة</h3>
-                <span className="text-xs text-slate-500 tabular-nums">
-                  {brandBreakdown.length} ماركة
-                </span>
-              </div>
-              {brandBreakdown.length === 0 ? (
-                <p className="text-sm text-slate-400 py-6 text-center">لا توجد عجلات مسجلة بعد</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-right text-sm tabular-nums">
-                    <thead className="bg-slate-50 border-y border-slate-200 text-xs text-slate-600">
-                      <tr>
-                        <th className="px-4 py-2.5 font-semibold">الماركة</th>
-                        <th className="px-4 py-2.5 font-semibold text-center">الإجمالي</th>
-                        <th className="px-4 py-2.5 font-semibold text-center">مركبة</th>
-                        <th className="px-4 py-2.5 font-semibold text-center">في المخزن</th>
-                        <th className="px-4 py-2.5 font-semibold text-center">متلفة</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {brandBreakdown.map((b) => (
-                        <tr key={b.brand} className="hover:bg-slate-50/70">
-                          <td className="px-4 py-2.5 font-semibold text-slate-900">{b.brand}</td>
-                          <td className="px-4 py-2.5 text-center font-bold text-slate-900">
-                            {b.total}
-                          </td>
-                          <td className="px-4 py-2.5 text-center text-slate-700">{b.mounted}</td>
-                          <td className="px-4 py-2.5 text-center text-slate-700">{b.stock}</td>
-                          <td className="px-4 py-2.5 text-center text-rose-700">{b.scrap}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            <div className="p-6">
-              <div className="flex items-baseline justify-between mb-4">
-                <h3 className="text-sm font-bold text-slate-900">أسباب الإتلاف المسجلة خلال الفترة</h3>
-                <span className="text-xs text-slate-500 tabular-nums">
-                  {periodScrappedTires.length} عجلة متلفة
-                </span>
-              </div>
-              {scrapReasonBreakdown.length === 0 ? (
-                <p className="text-sm text-slate-400 py-4 text-center">
-                  لا توجد عمليات إتلاف مسجلة خلال الفترة المحددة
+        <div className="space-y-5 print:space-y-0">
+          {/* Action Toolbar & Contextual Filters (Hidden on Print) */}
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden print:hidden">
+            <div className="p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">{activeSheetTitle}</h2>
+                <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                  {activeTabMeta.description} · {activeRecordCount} سجل
                 </p>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {scrapReasonBreakdown.map((item) => (
-                    <div
-                      key={item.reason}
-                      className="py-2.5 flex items-center justify-between text-sm"
-                    >
-                      <span className="text-slate-700">{item.reason}</span>
-                      <span className="font-semibold text-slate-900 tabular-nums">
-                        {item.count} عجلة
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        ) : activeTab === 'stock' ? (
-          <div className="divide-y divide-slate-200">
-            <div className="overflow-x-auto">
-              <table className="w-full text-right text-sm tabular-nums">
-                <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">الرقم التسلسلي</th>
-                    <th className="px-4 py-3 font-semibold">الماركة</th>
-                    <th className="px-4 py-3 font-semibold">المقاس</th>
-                    <th className="px-4 py-3 font-semibold">الحالة الفنية</th>
-                    <th className="px-4 py-3 font-semibold text-center">تاريخ الإضافة للمخزن</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {stockRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="px-6 py-12 text-center text-slate-400">
-                        لا توجد عجلات في المخزن تطابق معايير الفلترة الحالية
-                      </td>
-                    </tr>
-                  ) : (
-                    stockRows.map((row) => (
-                      <tr key={row.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3 font-mono font-bold text-slate-900">
-                          {row.serialNumber}
-                        </td>
-                        <td className="px-4 py-3 font-medium text-slate-800">{row.brand}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.size}</td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`text-xs font-semibold ${
-                              row.condition === 'damaged'
-                                ? 'text-rose-700'
-                                : row.condition === 'worn'
-                                ? 'text-amber-700'
-                                : row.condition === 'used'
-                                ? 'text-indigo-700'
-                                : 'text-emerald-700'
-                            }`}
-                          >
-                            {row.conditionLabel}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-center text-slate-600">{row.createdAt}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#9b1c1c] hover:bg-[#7f1d1d] text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>طباعة / PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadHtml(activeTab)}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#c85a11] hover:bg-[#a94a0d] text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>ملف طباعة (HTML)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadCsv(activeTab)}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#fff7ed] text-slate-700 border border-slate-200 hover:border-[#f7c593] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                  <span>تصدير Excel (CSV)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadJson(activeTab)}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#fff7ed] text-slate-700 border border-slate-200 hover:border-[#f7c593] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <FileJson className="w-4 h-4 text-[#c85a11]" />
+                  <span>JSON</span>
+                </button>
+              </div>
             </div>
 
-            {stockSizeSummary.length > 0 && (
-              <div className="p-5 bg-slate-50/40">
-                <div className="flex items-baseline justify-between mb-3">
-                  <h3 className="text-xs font-bold text-slate-700">
-                    ملخص الكميات المتاحة حسب الماركة والمقاس
-                  </h3>
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    {stockSizeSummary.length} صنف
-                  </span>
+            {/* Contextual Filter Row */}
+            {activeTab !== 'summary' && (
+              <div className="px-5 py-3.5 bg-[#fffbf7] flex flex-col lg:flex-row lg:items-center gap-3 flex-wrap">
+                <div className="relative flex-1 min-w-[210px] max-w-sm">
+                  <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={
+                      activeTab === 'stock'
+                        ? 'بحث بالرقم التسلسلي أو الماركة أو المقاس...'
+                        : activeTab === 'installations'
+                        ? 'بحث برقم العجلة، رقم لوحة المركبة، الماركة أو الفني...'
+                        : activeTab === 'maintenance'
+                        ? 'بحث برقم العجلة، الفني، السائق أو الملاحظات...'
+                        : activeTab === 'scrap'
+                        ? 'بحث برقم العجلة، السبب، الفني أو المركبة...'
+                        : 'تصفية سريعة داخل التقرير...'
+                    }
+                    className="w-full pr-10 pl-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                  />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 divide-y sm:divide-y-0 text-xs">
-                  {stockSizeSummary.map((item) => (
-                    <div
-                      key={`${item.brand}-${item.size}`}
-                      className="py-2 flex items-center justify-between border-b border-slate-200/70"
+
+                {activeTab === 'stock' && (
+                  <>
+                    <select
+                      value={stockBrandFilter}
+                      onChange={(e) => setStockBrandFilter(e.target.value)}
+                      aria-label="تصفية عجلات المخزن حسب الماركة"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
                     >
-                      <span className="text-slate-700 truncate ml-2">
-                        <strong className="text-slate-900">{item.brand}</strong> · {item.size}
-                      </span>
-                      <span className="font-bold text-indigo-700 tabular-nums shrink-0">
-                        {item.count} عجلة
-                      </span>
+                      <option value="all">كل الماركات</option>
+                      {stockBrands.map((brand) => (
+                        <option key={brand} value={brand}>
+                          {brand}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={stockSizeFilter}
+                      onChange={(e) => setStockSizeFilter(e.target.value)}
+                      aria-label="تصفية عجلات المخزن حسب المقاس"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل المقاسات</option>
+                      {stockSizes.map((size) => (
+                        <option key={size} value={size}>
+                          {size}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={stockConditionFilter}
+                      onChange={(e) => setStockConditionFilter(e.target.value)}
+                      aria-label="تصفية عجلات المخزن حسب الحالة"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل الحالات</option>
+                      {TIRE_CONDITION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+
+                {activeTab === 'installations' && (
+                  <>
+                    <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => setInstallViewMode('history')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          installViewMode === 'history'
+                            ? 'bg-white text-[#9b1c1c] shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        كل عمليات التركيب
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInstallViewMode('mounted_only')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          installViewMode === 'mounted_only'
+                            ? 'bg-white text-[#9b1c1c] shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        المركبة حالياً فقط
+                      </button>
                     </div>
-                  ))}
-                </div>
+                    <select
+                      value={installVehicleFilter}
+                      onChange={(e) => setInstallVehicleFilter(e.target.value)}
+                      aria-label="تصفية سجل التركيب حسب المركبة"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">جميع المركبات ({vehicles.length})</option>
+                      {vehicles.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.plateNumber} — {VEHICLE_TYPE_LABELS[v.type] || v.type}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={installBrandFilter}
+                      onChange={(e) => setInstallBrandFilter(e.target.value)}
+                      aria-label="تصفية سجل التركيب حسب الماركة"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل الماركات</option>
+                      {allBrands.map((brand) => (
+                        <option key={brand} value={brand}>
+                          {brand}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={installSizeFilter}
+                      onChange={(e) => setInstallSizeFilter(e.target.value)}
+                      aria-label="تصفية سجل التركيب حسب المقاس"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل المقاسات</option>
+                      {allSizes.map((size) => (
+                        <option key={size} value={size}>
+                          {size}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={installTechFilter}
+                      onChange={(e) => setInstallTechFilter(e.target.value)}
+                      aria-label="تصفية سجل التركيب حسب الفني"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل الفنيين</option>
+                      {installTechNames.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+
+                {activeTab === 'fleet' && (
+                  <select
+                    value={vehicleTypeFilter}
+                    onChange={(e) => setVehicleTypeFilter(e.target.value)}
+                    aria-label="تصفية حسب نوع المركبة"
+                    className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                  >
+                    <option value="all">جميع الأنواع</option>
+                    {VEHICLE_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.shortLabel}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {activeTab === 'inventory' && (
+                  <>
+                    <select
+                      value={tireStatusFilter}
+                      onChange={(e) => setTireStatusFilter(e.target.value)}
+                      aria-label="تصفية حسب وضع العجلة"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل الأوضاع</option>
+                      <option value="mounted">مركبة على مركبة</option>
+                      <option value="stock">في المخزن</option>
+                      <option value="scrap">متلفة</option>
+                    </select>
+                    <select
+                      value={inventoryBrandFilter}
+                      onChange={(e) => setInventoryBrandFilter(e.target.value)}
+                      aria-label="تصفية حسب الماركة"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل الماركات</option>
+                      {allBrands.map((brand) => (
+                        <option key={brand} value={brand}>
+                          {brand}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={inventorySizeFilter}
+                      onChange={(e) => setInventorySizeFilter(e.target.value)}
+                      aria-label="تصفية حسب المقاس"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل المقاسات</option>
+                      {allSizes.map((size) => (
+                        <option key={size} value={size}>
+                          {size}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={tireConditionFilter}
+                      onChange={(e) => setTireConditionFilter(e.target.value)}
+                      aria-label="تصفية حسب الحالة الفنية"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل الحالات الفنية</option>
+                      {TIRE_CONDITION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+
+                {activeTab === 'maintenance' && (
+                  <>
+                    <select
+                      value={maintenanceVehicleFilter}
+                      onChange={(e) => setMaintenanceVehicleFilter(e.target.value)}
+                      aria-label="اختر المركبة"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">جميع المركبات ({vehicles.length})</option>
+                      {vehicles.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.plateNumber} — {VEHICLE_TYPE_LABELS[v.type] || v.type}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={logActionFilter}
+                      onChange={(e) => setLogActionFilter(e.target.value)}
+                      aria-label="تصفية حسب نوع الإجراء"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل الإجراءات</option>
+                      {Object.entries(LOG_ACTION_LABELS).map(([key, label]) => (
+                        <option key={key} value={key}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+
+                {activeTab === 'scrap' && (
+                  <>
+                    <select
+                      value={scrapSourceFilter}
+                      onChange={(e) => setScrapSourceFilter(e.target.value)}
+                      aria-label="تصفية سجل الإتلاف حسب المصدر"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل المصادر</option>
+                      <option value="stock">المخزن فقط</option>
+                      {vehicles.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          مركبة: {v.plateNumber}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={scrapBrandFilter}
+                      onChange={(e) => setScrapBrandFilter(e.target.value)}
+                      aria-label="تصفية سجل الإتلاف حسب الماركة"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل الماركات</option>
+                      {scrapBrands.map((brand) => (
+                        <option key={brand} value={brand}>
+                          {brand}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={scrapSizeFilter}
+                      onChange={(e) => setScrapSizeFilter(e.target.value)}
+                      aria-label="تصفية سجل الإتلاف حسب المقاس"
+                      className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#c85a11]"
+                    >
+                      <option value="all">كل المقاسات</option>
+                      {scrapSizes.map((size) => (
+                        <option key={size} value={size}>
+                          {size}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetActiveTabFilters}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#7f1d1d] hover:bg-[#f9cfa6]/50 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>إعادة ضبط</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
-        ) : activeTab === 'installations' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-sm tabular-nums">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">رقم العجلة</th>
-                  <th className="px-4 py-3 font-semibold">الماركة والمقاس</th>
-                  <th className="px-4 py-3 font-semibold">المركبة المركب عليها</th>
-                  <th className="px-4 py-3 font-semibold text-center">الموضع</th>
-                  <th className="px-4 py-3 font-semibold">نوع العملية</th>
-                  <th className="px-4 py-3 font-semibold">الفني</th>
-                  <th className="px-4 py-3 font-semibold">السائق</th>
-                  <th className="px-4 py-3 font-semibold">تاريخ التركيب</th>
-                  <th className="px-4 py-3 font-semibold">الوضع الحالي</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {installationRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="px-6 py-12 text-center text-slate-400">
-                      لا توجد سجلات تركيب تطابق معايير الفلترة الحالية
-                    </td>
-                  </tr>
-                ) : (
-                  installationRows.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-mono font-bold text-slate-900">
-                        {row.tireSerial}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-medium text-slate-800">{row.brand}</div>
-                        <div className="text-xs text-slate-500">{row.size}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-bold text-indigo-700">{row.vehiclePlate}</div>
-                        <div className="text-xs text-slate-500">{row.vehicleType}</div>
-                      </td>
-                      <td className="px-4 py-3 text-center text-slate-700 font-medium">
-                        {row.position}
-                      </td>
-                      <td className="px-4 py-3 text-xs font-semibold text-slate-700">
-                        {row.installType}
-                      </td>
-                      <td className="px-4 py-3 text-slate-800 font-medium">{row.techName}</td>
-                      <td className="px-4 py-3 text-slate-600">{row.driverName}</td>
-                      <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
-                        {row.installDate}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`text-xs font-semibold ${
-                            row.currentStatusTone === 'active'
-                              ? 'text-emerald-700'
-                              : row.currentStatusTone === 'moved'
-                              ? 'text-indigo-700'
-                              : row.currentStatusTone === 'scrap'
-                              ? 'text-rose-700'
-                              : 'text-slate-500'
-                          }`}
-                        >
-                          {row.currentStatusLabel}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : activeTab === 'fleet' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-sm tabular-nums">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">رقم اللوحة</th>
-                  <th className="px-4 py-3 font-semibold">النوع</th>
-                  <th className="px-4 py-3 font-semibold">مخطط العجلات</th>
-                  <th className="px-4 py-3 font-semibold">السائق</th>
-                  <th className="px-4 py-3 font-semibold text-center">المركبة / الإجمالي</th>
-                  <th className="px-4 py-3 font-semibold text-center">الشاغرة</th>
-                  <th className="px-4 py-3 font-semibold">الحالة التشغيلية</th>
-                  <th className="px-4 py-3 font-semibold text-left print:hidden">سجل الصيانة</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {fleetRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
-                      لا توجد مركبات مطابقة لمعايير التصفية الحالية
-                    </td>
-                  </tr>
-                ) : (
-                  fleetRows.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-bold text-slate-900">{row.plateNumber}</td>
-                      <td className="px-4 py-3 text-slate-600">{row.typeLabel}</td>
-                      <td className="px-4 py-3 text-slate-600">{row.layoutName}</td>
-                      <td className="px-4 py-3 text-slate-700">{row.driverName}</td>
-                      <td className="px-4 py-3 text-center font-semibold text-slate-900">
-                        {row.mountedCount} / {row.totalSlots}
-                      </td>
-                      <td className="px-4 py-3 text-center text-slate-700">{row.emptySlots}</td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`text-xs font-semibold ${
-                            row.alertCount > 0
-                              ? 'text-rose-700'
-                              : row.emptySlots > 0
-                              ? 'text-amber-700'
-                              : 'text-emerald-700'
-                          }`}
-                        >
-                          {row.readiness}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-left print:hidden">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMaintenanceVehicleFilter(row.id);
-                              setActiveTab('maintenance');
-                            }}
-                            className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                          >
-                            عرض ({row.vehicleLogsCount})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadCsv('maintenance', row.id)}
-                            title={`تنزيل سجل صيانة ${row.plateNumber} (CSV)`}
-                            className="px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                          >
-                            CSV
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadHtml('maintenance', row.id)}
-                            title={`تنزيل ملخص صيانة ${row.plateNumber} للطباعة`}
-                            className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                          >
-                            ملخص
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : activeTab === 'inventory' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-sm tabular-nums">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">الرقم التسلسلي</th>
-                  <th className="px-4 py-3 font-semibold">الماركة</th>
-                  <th className="px-4 py-3 font-semibold">المقاس</th>
-                  <th className="px-4 py-3 font-semibold">الوضع</th>
-                  <th className="px-4 py-3 font-semibold">الحالة الفنية</th>
-                  <th className="px-4 py-3 font-semibold">الموقع الحالي</th>
-                  <th className="px-4 py-3 font-semibold text-center">العداد</th>
-                  <th className="px-4 py-3 font-semibold text-center">تاريخ الإضافة</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {inventoryRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
-                      لا توجد عجلات مطابقة لمعايير التصفية الحالية
-                    </td>
-                  </tr>
-                ) : (
-                  inventoryRows.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-mono font-bold text-slate-900">
-                        {row.serialNumber}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-slate-800">{row.brand}</td>
-                      <td className="px-4 py-3 text-slate-600">{row.size}</td>
-                      <td className="px-4 py-3 text-slate-700">{row.statusLabel}</td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`text-xs font-semibold ${
-                            row.condition === 'damaged'
-                              ? 'text-rose-700'
-                              : row.condition === 'worn'
-                              ? 'text-amber-700'
-                              : row.condition === 'used'
-                              ? 'text-indigo-700'
-                              : 'text-emerald-700'
-                          }`}
-                        >
-                          {row.conditionLabel}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-slate-700">{row.location}</td>
-                      <td className="px-4 py-3 text-center text-slate-600">{row.mileage}</td>
-                      <td className="px-4 py-3 text-center text-slate-500">{row.createdAt}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : activeTab === 'maintenance' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-sm tabular-nums">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">التاريخ والوقت</th>
-                  <th className="px-4 py-3 font-semibold">الإجراء</th>
-                  <th className="px-4 py-3 font-semibold">رقم العجلة</th>
-                  <th className="px-4 py-3 font-semibold">المركبة</th>
-                  <th className="px-4 py-3 font-semibold">الموقع</th>
-                  <th className="px-4 py-3 font-semibold">الفني</th>
-                  <th className="px-4 py-3 font-semibold">السائق</th>
-                  <th className="px-4 py-3 font-semibold">الملاحظات</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {maintenanceRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
-                      لا توجد عمليات صيانة مسجلة ضمن المعايير المحددة
-                    </td>
-                  </tr>
-                ) : (
-                  maintenanceRows.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
-                        {row.date}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`text-xs font-semibold ${
-                            row.action === 'install'
-                              ? 'text-emerald-700'
-                              : row.action === 'remove' ||
-                                row.action === 'scrap' ||
-                                row.action === 'delete'
-                              ? 'text-rose-700'
-                              : row.action === 'rotate'
-                              ? 'text-amber-700'
-                              : 'text-indigo-700'
-                          }`}
-                        >
-                          {row.actionLabel}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 font-mono font-semibold text-slate-900">
-                        {row.tireSerial}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-slate-800">{row.vehiclePlate}</td>
-                      <td className="px-4 py-3 text-slate-600">{row.position}</td>
-                      <td className="px-4 py-3 font-medium text-slate-800">{row.techName}</td>
-                      <td className="px-4 py-3 text-slate-600">{row.driverName}</td>
-                      <td className="px-4 py-3 text-slate-500 max-w-xs truncate" title={row.notes}>
-                        {row.notes}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : activeTab === 'scrap' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-sm tabular-nums">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">رقم العجلة</th>
-                  <th className="px-4 py-3 font-semibold">الماركة</th>
-                  <th className="px-4 py-3 font-semibold">المقاس</th>
-                  <th className="px-4 py-3 font-semibold">المصدر</th>
-                  <th className="px-4 py-3 font-semibold">القائم بالإتلاف</th>
-                  <th className="px-4 py-3 font-semibold">سبب الإتلاف</th>
-                  <th className="px-4 py-3 font-semibold">تاريخ الإتلاف</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {scrapRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
-                      لا توجد عجلات متلفة مطابقة لمعايير التصفية الحالية
-                    </td>
-                  </tr>
-                ) : (
-                  scrapRows.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-mono font-bold text-slate-900">
-                        {row.serialNumber}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-slate-800">{row.brand}</td>
-                      <td className="px-4 py-3 text-slate-600">{row.size}</td>
-                      <td className="px-4 py-3 text-slate-700">{row.source}</td>
-                      <td className="px-4 py-3 text-slate-700">{row.techName}</td>
-                      <td className="px-4 py-3 text-slate-600 max-w-xs truncate" title={row.reason}>
-                        {row.reason}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
-                        {row.scrapDate}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-200">
-            <div className="p-6">
-              <div className="flex items-baseline justify-between mb-4">
-                <h3 className="text-sm font-bold text-slate-900">إنتاجية الفنيين خلال الفترة</h3>
-                <span className="text-xs text-slate-500 tabular-nums">{techRows.length} فني</span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-right text-sm tabular-nums">
-                  <thead className="bg-slate-50 border-y border-slate-200 text-xs text-slate-600">
-                    <tr>
-                      <th className="px-4 py-2.5 font-semibold">الفني</th>
-                      <th className="px-4 py-2.5 font-semibold text-center">تركيب</th>
-                      <th className="px-4 py-2.5 font-semibold text-center">فك</th>
-                      <th className="px-4 py-2.5 font-semibold text-center">تدوير</th>
-                      <th className="px-4 py-2.5 font-semibold text-center">إضافة</th>
-                      <th className="px-4 py-2.5 font-semibold text-center">إتلاف</th>
-                      <th className="px-4 py-2.5 font-semibold text-center">الإجمالي</th>
-                      <th className="px-4 py-2.5 font-semibold">آخر نشاط</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {techRows.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="px-6 py-8 text-center text-slate-400">
-                          لا يوجد نشاط فني مسجل خلال الفترة المحددة
-                        </td>
-                      </tr>
-                    ) : (
-                      techRows.map((row) => (
-                        <tr key={row.techName} className="hover:bg-slate-50/70">
-                          <td className="px-4 py-2.5 font-semibold text-slate-900">
-                            {row.techName}
-                          </td>
-                          <td className="px-4 py-2.5 text-center text-emerald-700">
-                            {row.install}
-                          </td>
-                          <td className="px-4 py-2.5 text-center text-slate-700">{row.remove}</td>
-                          <td className="px-4 py-2.5 text-center text-amber-700">{row.rotate}</td>
-                          <td className="px-4 py-2.5 text-center text-indigo-700">{row.add}</td>
-                          <td className="px-4 py-2.5 text-center text-rose-700">{row.scrap}</td>
-                          <td className="px-4 py-2.5 text-center font-bold text-slate-900">
-                            {row.total}
-                          </td>
-                          <td className="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">
-                            {row.lastActivityFormatted}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
 
-            <div className="p-6">
-              <div className="flex items-baseline justify-between mb-4">
-                <h3 className="text-sm font-bold text-slate-900">قائمة السائقين والمركبات المعينة</h3>
-                <span className="text-xs text-slate-500 tabular-nums">{driverRows.length} سائق</span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-right text-sm tabular-nums">
-                  <thead className="bg-slate-50 border-y border-slate-200 text-xs text-slate-600">
-                    <tr>
-                      <th className="px-4 py-2.5 font-semibold">اسم السائق</th>
-                      <th className="px-4 py-2.5 font-semibold">الهاتف</th>
-                      <th className="px-4 py-2.5 font-semibold">رقم الرخصة</th>
-                      <th className="px-4 py-2.5 font-semibold">المركبات المعينة</th>
-                      <th className="px-4 py-2.5 font-semibold text-center">العجلات بعهدته</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {driverRows.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="px-6 py-8 text-center text-slate-400">
-                          لا يوجد سائقون مسجلون حالياً
-                        </td>
-                      </tr>
-                    ) : (
-                      driverRows.map((row) => (
-                        <tr key={row.id} className="hover:bg-slate-50/70">
-                          <td className="px-4 py-2.5 font-semibold text-slate-900">{row.name}</td>
-                          <td className="px-4 py-2.5 text-slate-600" dir="ltr">
-                            {row.phone}
-                          </td>
-                          <td className="px-4 py-2.5 text-slate-600">{row.licenseNumber}</td>
-                          <td className="px-4 py-2.5 text-slate-700">{row.vehiclePlates}</td>
-                          <td className="px-4 py-2.5 text-center font-semibold text-slate-900">
-                            {row.mountedTiresCount}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+          {/* Official Unified A4 Report Sheet (Screen Preview & Direct Print) */}
+          {loading ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 space-y-3 animate-pulse print:hidden">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="h-10 bg-slate-100 rounded-lg" />
+              ))}
             </div>
-          </div>
-        )}
-      </section>
+          ) : (
+            <div className="overflow-x-auto pb-2 print:overflow-visible print:pb-0">
+              <article
+                dir="rtl"
+                lang="ar"
+                className="invoice-report-sheet max-w-[960px] min-w-[680px] mx-auto bg-white px-5 pt-4.5 pb-6 rounded-xl border border-slate-200 shadow-sm text-[#111827] text-[11px] leading-[1.45] [print-color-adjust:exact] [-webkit-print-color-adjust:exact] print:max-w-none print:min-w-0 print:mx-0 print:p-0 print:rounded-none print:border-none print:shadow-none"
+              >
+                {/* Top Peach Strip */}
+                <div className="bg-[#f7c593] text-[#8b1e1e] px-3.5 py-2 flex items-center justify-between font-extrabold text-[13px] mb-1">
+                  <span>{workspaceName}</span>
+                  <span className="text-[11px] font-bold text-[#7c2d12] tabular-nums">
+                    تاريخ الإصدار : {editionStr}
+                  </span>
+                </div>
+
+                {/* Dark Maroon Title Banner */}
+                <div className="bg-[#9b1c1c] text-white text-center px-3.5 py-2.5 mb-3">
+                  <h1 className="m-0 text-[15px] font-extrabold tracking-[0.01em] text-white">
+                    {activeSheetTitle}
+                  </h1>
+                  <div className="mt-0.5 text-[10.5px] text-[#fde8e8] font-medium tabular-nums">
+                    {activeTabMeta.description} &nbsp;·&nbsp; الفترة: {dateRange.label} &nbsp;·&nbsp;{' '}
+                    {activeRecordCount} سجل
+                  </div>
+                </div>
+
+                {/* ================= TAB 1: SUMMARY ================= */}
+                {activeTab === 'summary' && (
+                  <div className="space-y-4">
+                    {/* Warm KPI Cards Inside Sheet */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 [break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="bg-[#fff7ed] border border-[#f7c593] border-t-[3px] border-t-[#9b1c1c] rounded-md px-3 py-2.5">
+                        <p className="text-[10.5px] font-bold text-[#7c2d12]">المركبات والمقطورات</p>
+                        <p className="text-[18px] font-extrabold text-[#0f172a] tabular-nums mt-0.5 leading-tight">
+                          {vehicles.length}
+                        </p>
+                        <p className="text-[9.5px] text-slate-600 tabular-nums mt-1">
+                          {kpis.tractors} تريلا · {kpis.trucks} شاحنة · {kpis.trailers} مقطورة
+                          {kpis.others > 0 ? ` · ${kpis.others} أخرى` : ''}
+                        </p>
+                      </div>
+                      <div className="bg-[#fff7ed] border border-[#f7c593] border-t-[3px] border-t-[#9b1c1c] rounded-md px-3 py-2.5">
+                        <p className="text-[10.5px] font-bold text-[#7c2d12]">إجمالي العجلات</p>
+                        <p className="text-[18px] font-extrabold text-[#0f172a] tabular-nums mt-0.5 leading-tight">
+                          {tires.length}
+                        </p>
+                        <p className="text-[9.5px] text-slate-600 tabular-nums mt-1">
+                          {mountedTires.length} مركبة · {stockTires.length} مخزن · {allScrappedTires.length} متلفة
+                        </p>
+                      </div>
+                      <div className="bg-[#fff7ed] border border-[#f7c593] border-t-[3px] border-t-[#9b1c1c] rounded-md px-3 py-2.5">
+                        <p className="text-[10.5px] font-bold text-[#7c2d12]">تغطية الأسطول</p>
+                        <p className="text-[18px] font-extrabold text-[#0f172a] tabular-nums mt-0.5 leading-tight">
+                          {kpis.coveragePct}%
+                        </p>
+                        <p className="text-[9.5px] text-slate-600 tabular-nums mt-1">
+                          {kpis.mountedOnKnownVehicles} من {kpis.totalRequiredSlots} موقع · {kpis.emptySlots} شاغر
+                        </p>
+                      </div>
+                      <div className="bg-[#fff7ed] border border-[#f7c593] border-t-[3px] border-t-[#9b1c1c] rounded-md px-3 py-2.5">
+                        <p className="text-[10.5px] font-bold text-[#7c2d12]">عمليات الصيانة</p>
+                        <p className="text-[18px] font-extrabold text-[#0f172a] tabular-nums mt-0.5 leading-tight">
+                          {periodLogs.length}
+                        </p>
+                        <p className="text-[9.5px] text-slate-600 tabular-nums mt-1">
+                          {kpis.actionCounts.install} تركيب · {kpis.actionCounts.remove} فك · {kpis.actionCounts.scrap} إتلاف
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Section 1: Active Tire Conditions */}
+                    <section className="[break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>توزيع العجلات النشطة حسب الحالة الفنية</span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {mountedTires.length + stockTires.length} عجلة نشطة
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] w-[28%]">
+                              الحالة الفنية
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] w-[42%]">
+                              مؤشر التوزيع
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center w-[15%]">
+                              العدد
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center w-[15%]">
+                              النسبة
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {conditionBreakdown.map((item) => {
+                            const barColor =
+                              item.value === 'new'
+                                ? 'bg-emerald-600'
+                                : item.value === 'used'
+                                ? 'bg-[#c85a11]'
+                                : item.value === 'worn'
+                                ? 'bg-amber-500'
+                                : 'bg-[#9b1c1c]';
+                            return (
+                              <tr
+                                key={item.value}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2.5 py-[6px] font-bold text-[#0f172a]">
+                                  {item.label}
+                                </td>
+                                <td className="px-2.5 py-[6px]">
+                                  <div className="h-2 bg-[#f1f5f9] rounded-full overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full ${barColor}`}
+                                      style={{ width: `${item.pct}%` }}
+                                    />
+                                  </div>
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-bold text-[#0f172a]">
+                                  {item.count}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-semibold text-slate-700">
+                                  {item.pct}%
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td colSpan={2} className="px-2.5 py-[6px]">
+                              مجموع العجلات النشطة
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">
+                              {mountedTires.length + stockTires.length}
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">
+                              {mountedTires.length + stockTires.length > 0 ? '100%' : '0%'}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    {/* Section 2: Maintenance Operations Breakdown */}
+                    <section className="[break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>توزيع عمليات الصيانة خلال الفترة</span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {periodLogs.length} عملية
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              نوع العملية
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center w-[22%]">
+                              عدد العمليات
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center w-[22%]">
+                              النسبة من الإجمالي
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {Object.entries(LOG_ACTION_LABELS).map(([key, label]) => {
+                            const count =
+                              kpis.actionCounts[key as keyof typeof kpis.actionCounts] || 0;
+                            const pct =
+                              periodLogs.length > 0
+                                ? Math.round((count / periodLogs.length) * 100)
+                                : 0;
+                            return (
+                              <tr
+                                key={key}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2.5 py-[6px] font-semibold text-[#1e293b]">
+                                  {label}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-bold text-[#0f172a]">
+                                  {count}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center text-slate-600">
+                                  {pct}%
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td className="px-2.5 py-[6px]">إجمالي عمليات الصيانة بالفترة</td>
+                            <td className="px-2.5 py-[6px] text-center">{periodLogs.length}</td>
+                            <td className="px-2.5 py-[6px] text-center">
+                              {periodLogs.length > 0 ? '100%' : '0%'}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    {/* Section 3: Brand Breakdown */}
+                    <section>
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>ملخص المخزون والأسطول حسب الماركة</span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {brandBreakdown.length} ماركة
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              الماركة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              الإجمالي
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              مركبة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              في المخزن
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              متلفة
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {brandBreakdown.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
+                                لا توجد عجلات مسجلة بعد
+                              </td>
+                            </tr>
+                          ) : (
+                            brandBreakdown.map((b) => (
+                              <tr
+                                key={b.brand}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2.5 py-[6px] font-bold text-[#0f172a]">
+                                  {b.brand}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-extrabold text-[#0f172a]">
+                                  {b.total}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center text-slate-700">
+                                  {b.mounted}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center text-slate-700">
+                                  {b.stock}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-semibold text-[#9b1c1c]">
+                                  {b.scrap}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td className="px-2.5 py-[6px]">
+                              مجموع جميع الماركات ({brandBreakdown.length})
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">{brandTotals.total}</td>
+                            <td className="px-2.5 py-[6px] text-center">{brandTotals.mounted}</td>
+                            <td className="px-2.5 py-[6px] text-center">{brandTotals.stock}</td>
+                            <td className="px-2.5 py-[6px] text-center text-[#9b1c1c]">
+                              {brandTotals.scrap}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    {/* Section 4: Scrap Reasons */}
+                    <section className="[break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>أسباب الإتلاف المسجلة خلال الفترة</span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {periodScrappedTires.length} عجلة متلفة
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              سبب الإتلاف
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center w-[20%]">
+                              العدد
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center w-[20%]">
+                              النسبة
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {scrapReasonBreakdown.length === 0 ? (
+                            <tr>
+                              <td colSpan={3} className="px-4 py-6 text-center text-slate-400">
+                                لا توجد عمليات إتلاف مسجلة خلال الفترة المحددة
+                              </td>
+                            </tr>
+                          ) : (
+                            scrapReasonBreakdown.map((item) => {
+                              const pct =
+                                periodScrappedTires.length > 0
+                                  ? Math.round((item.count / periodScrappedTires.length) * 100)
+                                  : 0;
+                              return (
+                                <tr
+                                  key={item.reason}
+                                  className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                                >
+                                  <td className="px-2.5 py-[6px] text-[#1e293b] font-medium">
+                                    {item.reason}
+                                  </td>
+                                  <td className="px-2.5 py-[6px] text-center font-bold text-[#9b1c1c]">
+                                    {item.count}
+                                  </td>
+                                  <td className="px-2.5 py-[6px] text-center text-slate-600">
+                                    {pct}%
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td className="px-2.5 py-[6px]">إجمالي العجلات المتلفة بالفترة</td>
+                            <td className="px-2.5 py-[6px] text-center text-[#9b1c1c]">
+                              {periodScrappedTires.length}
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">
+                              {periodScrappedTires.length > 0 ? '100%' : '0%'}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    {/* Grand Total Bar */}
+                    <div className="mt-4 bg-[#c85a11] text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2 tabular-nums [break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="font-extrabold text-[12.5px]">
+                        المجموع العام للورشة : {tires.length} عجلة · {vehicles.length} مركبة
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#fff7ed]">
+                        مركبة: {mountedTires.length} · مخزن: {stockTires.length} · متلفة:{' '}
+                        {allScrappedTires.length} · عمليات الفترة: {periodLogs.length}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ================= TAB 2: STOCK ================= */}
+                {activeTab === 'stock' && (
+                  <div className="space-y-4">
+                    <section>
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>قائمة العجلات المتاحة في المخزن</span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {stockRows.length} عجلة
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center w-10">
+                              #
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              الرقم التسلسلي
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              الماركة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              المقاس
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              الحالة الفنية
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              تاريخ الإضافة للمخزن
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {stockRows.length === 0 ? (
+                            <tr>
+                              <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                                لا توجد عجلات في المخزن تطابق معايير الفلترة الحالية
+                              </td>
+                            </tr>
+                          ) : (
+                            stockRows.map((row, idx) => (
+                              <tr
+                                key={row.id}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2.5 py-[6px] text-center text-slate-500">
+                                  {idx + 1}
+                                </td>
+                                <td className="px-2.5 py-[6px] font-mono font-bold text-[#0f172a]">
+                                  {row.serialNumber}
+                                </td>
+                                <td className="px-2.5 py-[6px] font-semibold text-[#1e293b]">
+                                  {row.brand}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-slate-700">{row.size}</td>
+                                <td className="px-2.5 py-[6px]">
+                                  <span
+                                    className={`font-bold ${
+                                      row.condition === 'damaged'
+                                        ? 'text-rose-700'
+                                        : row.condition === 'worn'
+                                        ? 'text-amber-700'
+                                        : row.condition === 'used'
+                                        ? 'text-[#c85a11]'
+                                        : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    {row.conditionLabel}
+                                  </span>
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center text-slate-600">
+                                  {row.createdAt}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td colSpan={5} className="px-2.5 py-[6px]">
+                              إجمالي عجلات المخزن المطابقة
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">
+                              {stockRows.length} عجلة
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    {stockSizeSummary.length > 0 && (
+                      <section className="[break-inside:avoid] [page-break-inside:avoid]">
+                        <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-2 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                          <span>ملخص الكميات المتاحة حسب الماركة والمقاس</span>
+                          <span className="text-[10.5px] font-bold tabular-nums">
+                            {stockSizeSummary.length} صنف
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                          {stockSizeSummary.map((item) => (
+                            <div
+                              key={`${item.brand}-${item.size}`}
+                              className="px-3 py-2 bg-[#fff7ed] border border-[#f7c593] rounded-md flex items-center justify-between gap-2"
+                            >
+                              <span className="text-[#1e293b] truncate">
+                                <strong className="text-[#7f1d1d]">{item.brand}</strong> ·{' '}
+                                {item.size}
+                              </span>
+                              <span className="font-extrabold text-[#9b1c1c] tabular-nums shrink-0">
+                                {item.count} عجلة
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* Grand Total Bar */}
+                    <div className="mt-4 bg-[#c85a11] text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2 tabular-nums [break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="font-extrabold text-[12.5px]">
+                        المجموع العام لعجلات المخزن : {stockRows.length} عجلة
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#fff7ed]">
+                        عدد الأصناف: {stockSizeSummary.length} · إجمالي المخزن الكلي:{' '}
+                        {stockTires.length} عجلة
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ================= TAB 3: INSTALLATIONS ================= */}
+                {activeTab === 'installations' && (
+                  <div className="space-y-4">
+                    <section>
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>
+                          {installViewMode === 'mounted_only'
+                            ? 'العجلات المركبة حالياً على المركبات'
+                            : 'سجل عمليات تركيب وتدوير العجلات'}
+                        </span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {installationRows.length} سجل
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              رقم العجلة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الماركة والمقاس
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              المركبة المركب عليها
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px] text-center">
+                              الموضع
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              نوع العملية
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الفني
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              السائق
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              تاريخ التركيب
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الوضع الحالي
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {installationRows.length === 0 ? (
+                            <tr>
+                              <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                                لا توجد سجلات تركيب تطابق معايير الفلترة الحالية
+                              </td>
+                            </tr>
+                          ) : (
+                            installationRows.map((row) => (
+                              <tr
+                                key={row.id}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2 py-[6px] font-mono font-bold text-[#0f172a]">
+                                  {row.tireSerial}
+                                </td>
+                                <td className="px-2 py-[6px]">
+                                  <div className="font-semibold text-[#1e293b]">{row.brand}</div>
+                                  <div className="text-[10px] text-slate-500">{row.size}</div>
+                                </td>
+                                <td className="px-2 py-[6px]">
+                                  <div className="font-extrabold text-[#9b1c1c]">
+                                    {row.vehiclePlate}
+                                  </div>
+                                  <div className="text-[10px] text-slate-500">
+                                    {row.vehicleType}
+                                  </div>
+                                </td>
+                                <td className="px-2 py-[6px] text-center text-slate-700 font-semibold">
+                                  {row.position}
+                                </td>
+                                <td className="px-2 py-[6px] font-semibold text-slate-700">
+                                  {row.installType}
+                                </td>
+                                <td className="px-2 py-[6px] text-slate-800 font-medium">
+                                  {row.techName}
+                                </td>
+                                <td className="px-2 py-[6px] text-slate-600">{row.driverName}</td>
+                                <td className="px-2 py-[6px] text-[10px] text-slate-600 whitespace-nowrap">
+                                  {row.installDate}
+                                </td>
+                                <td className="px-2 py-[6px]">
+                                  <span
+                                    className={`font-bold ${
+                                      row.currentStatusTone === 'active'
+                                        ? 'text-emerald-700'
+                                        : row.currentStatusTone === 'moved'
+                                        ? 'text-[#c85a11]'
+                                        : row.currentStatusTone === 'scrap'
+                                        ? 'text-[#9b1c1c]'
+                                        : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {row.currentStatusLabel}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td colSpan={8} className="px-2 py-[6px]">
+                              إجمالي سجلات التركيب المعروضة
+                            </td>
+                            <td className="px-2 py-[6px] text-center">
+                              {installationRows.length} سجل
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    <div className="mt-4 bg-[#c85a11] text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2 tabular-nums [break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="font-extrabold text-[12.5px]">
+                        المجموع العام لسجل التركيب : {installationRows.length} سجل
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#fff7ed]">
+                        مركبة حالياً:{' '}
+                        {installationRows.filter((r) => r.currentStatusTone === 'active').length} ·
+                        الفترة: {dateRange.label}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ================= TAB 4: FLEET ================= */}
+                {activeTab === 'fleet' && (
+                  <div className="space-y-4">
+                    <section>
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>حالة الأسطول والمركبات وتغطية المواقع</span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {fleetRows.length} مركبة
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              رقم اللوحة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              النوع
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              مخطط العجلات
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              السائق
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              المركبة / الإجمالي
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              الشاغرة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              الحالة التشغيلية
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-left print:hidden">
+                              سجل الصيانة
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {fleetRows.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                                لا توجد مركبات مطابقة لمعايير التصفية الحالية
+                              </td>
+                            </tr>
+                          ) : (
+                            fleetRows.map((row) => (
+                              <tr
+                                key={row.id}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2.5 py-[6px] font-extrabold text-[#9b1c1c]">
+                                  {row.plateNumber}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-slate-700">{row.typeLabel}</td>
+                                <td className="px-2.5 py-[6px] text-slate-600">{row.layoutName}</td>
+                                <td className="px-2.5 py-[6px] text-slate-800 font-medium">
+                                  {row.driverName}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-bold text-[#0f172a]">
+                                  {row.mountedCount} / {row.totalSlots}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-semibold text-slate-700">
+                                  {row.emptySlots}
+                                </td>
+                                <td className="px-2.5 py-[6px]">
+                                  <span
+                                    className={`font-bold ${
+                                      row.alertCount > 0
+                                        ? 'text-[#9b1c1c]'
+                                        : row.emptySlots > 0
+                                        ? 'text-[#c85a11]'
+                                        : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    {row.readiness}
+                                  </span>
+                                </td>
+                                <td className="px-2.5 py-[6px] text-left print:hidden">
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setMaintenanceVehicleFilter(row.id);
+                                        setActiveTab('maintenance');
+                                      }}
+                                      className="px-2 py-1 text-[10.5px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
+                                    >
+                                      عرض ({row.vehicleLogsCount})
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDownloadCsv('maintenance', row.id)}
+                                      title={`تنزيل سجل صيانة ${row.plateNumber} (CSV)`}
+                                      className="px-2 py-1 text-[10.5px] font-bold text-[#7f1d1d] bg-[#fff7ed] hover:bg-[#f9cfa6] border border-[#f7c593] rounded-md transition-colors whitespace-nowrap shrink-0"
+                                    >
+                                      CSV
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDownloadHtml('maintenance', row.id)}
+                                      title={`تنزيل ملخص صيانة ${row.plateNumber} للطباعة`}
+                                      className="px-2 py-1 text-[10.5px] font-bold text-white bg-[#c85a11] hover:bg-[#a94a0d] rounded-md transition-colors whitespace-nowrap shrink-0"
+                                    >
+                                      ملخص
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td colSpan={4} className="px-2.5 py-[6px]">
+                              مجموع الأسطول ({fleetRows.length} مركبة)
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">
+                              {fleetTotals.mountedCount} / {fleetTotals.totalSlots}
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">
+                              {fleetTotals.emptySlots}
+                            </td>
+                            <td className="px-2.5 py-[6px] text-[#9b1c1c]">
+                              {fleetTotals.alertCount > 0
+                                ? `${fleetTotals.alertCount} تنبيه فني`
+                                : 'لا توجد تنبيهات'}
+                            </td>
+                            <td className="px-2.5 py-[6px] print:hidden" />
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    <div className="mt-4 bg-[#c85a11] text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2 tabular-nums [break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="font-extrabold text-[12.5px]">
+                        المجموع العام للأسطول : {fleetRows.length} مركبة
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#fff7ed]">
+                        مركبة: {fleetTotals.mountedCount} من {fleetTotals.totalSlots} موقع · شاغرة:{' '}
+                        {fleetTotals.emptySlots} · تنبيهات: {fleetTotals.alertCount}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ================= TAB 5: FULL INVENTORY ================= */}
+                {activeTab === 'inventory' && (
+                  <div className="space-y-4">
+                    <section>
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>الجرد الشامل لجميع العجلات</span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {inventoryRows.length} عجلة
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الرقم التسلسلي
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الماركة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              المقاس
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الوضع
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الحالة الفنية
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الموقع الحالي
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px] text-center">
+                              العداد
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px] text-center">
+                              تاريخ الإضافة
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {inventoryRows.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                                لا توجد عجلات مطابقة لمعايير التصفية الحالية
+                              </td>
+                            </tr>
+                          ) : (
+                            inventoryRows.map((row) => (
+                              <tr
+                                key={row.id}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2 py-[6px] font-mono font-bold text-[#0f172a]">
+                                  {row.serialNumber}
+                                </td>
+                                <td className="px-2 py-[6px] font-semibold text-[#1e293b]">
+                                  {row.brand}
+                                </td>
+                                <td className="px-2 py-[6px] text-slate-700">{row.size}</td>
+                                <td className="px-2 py-[6px] text-slate-700 font-medium">
+                                  {row.statusLabel}
+                                </td>
+                                <td className="px-2 py-[6px]">
+                                  <span
+                                    className={`font-bold ${
+                                      row.condition === 'damaged'
+                                        ? 'text-[#9b1c1c]'
+                                        : row.condition === 'worn'
+                                        ? 'text-amber-700'
+                                        : row.condition === 'used'
+                                        ? 'text-[#c85a11]'
+                                        : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    {row.conditionLabel}
+                                  </span>
+                                </td>
+                                <td className="px-2 py-[6px] text-slate-700">{row.location}</td>
+                                <td className="px-2 py-[6px] text-center text-slate-600">
+                                  {row.mileage}
+                                </td>
+                                <td className="px-2 py-[6px] text-center text-slate-500">
+                                  {row.createdAt}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td colSpan={7} className="px-2 py-[6px]">
+                              إجمالي العجلات في الجرد الشامل
+                            </td>
+                            <td className="px-2 py-[6px] text-center">
+                              {inventoryRows.length} عجلة
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    <div className="mt-4 bg-[#c85a11] text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2 tabular-nums [break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="font-extrabold text-[12.5px]">
+                        المجموع العام للجرد : {inventoryRows.length} عجلة
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#fff7ed]">
+                        مركبة: {inventoryTotals.mounted} · بالمخزن: {inventoryTotals.stock} · متلفة:{' '}
+                        {inventoryTotals.scrap}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ================= TAB 6: MAINTENANCE LOG ================= */}
+                {activeTab === 'maintenance' && (
+                  <div className="space-y-4">
+                    {/* Selected Vehicle Warm Info Strip */}
+                    {selectedMaintenanceVehicle && (
+                      <div className="px-3.5 py-2.5 bg-[#fff7ed] border border-[#f7c593] rounded-md flex flex-wrap items-center justify-between gap-2 text-[11px] [break-inside:avoid] [page-break-inside:avoid]">
+                        <div className="flex flex-wrap items-center gap-2 text-slate-700 tabular-nums">
+                          <span className="font-extrabold text-[#9b1c1c]">
+                            المركبة: {selectedMaintenanceVehicle.plateNumber}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {VEHICLE_TYPE_LABELS[selectedMaintenanceVehicle.type] ||
+                              selectedMaintenanceVehicle.type}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {VEHICLE_LAYOUTS[selectedMaintenanceVehicle.layoutType]?.name ||
+                              selectedMaintenanceVehicle.layoutType}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            السائق:{' '}
+                            <strong className="text-[#0f172a]">
+                              {selectedMaintenanceVehicle.driverId
+                                ? driversById[selectedMaintenanceVehicle.driverId]?.name || 'غير معين'
+                                : 'غير معين'}
+                            </strong>
+                          </span>
+                        </div>
+                        <span className="font-extrabold text-[#7f1d1d] tabular-nums">
+                          {maintenanceRows.length} عملية مطابقة
+                        </span>
+                      </div>
+                    )}
+
+                    <section>
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>
+                          {selectedMaintenanceVehicle
+                            ? `سجل عمليات صيانة المركبة ${selectedMaintenanceVehicle.plateNumber}`
+                            : 'سجل عمليات صيانة العجلات'}
+                        </span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {maintenanceRows.length} عملية
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              التاريخ والوقت
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الإجراء
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              رقم العجلة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              المركبة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الموقع
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الفني
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              السائق
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الملاحظات
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {maintenanceRows.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                                لا توجد عمليات صيانة مسجلة ضمن المعايير المحددة
+                              </td>
+                            </tr>
+                          ) : (
+                            maintenanceRows.map((row) => (
+                              <tr
+                                key={row.id}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2 py-[6px] text-[10px] text-slate-600 whitespace-nowrap">
+                                  {row.date}
+                                </td>
+                                <td className="px-2 py-[6px]">
+                                  <span
+                                    className={`font-bold ${
+                                      row.action === 'install'
+                                        ? 'text-emerald-700'
+                                        : row.action === 'remove' ||
+                                          row.action === 'scrap' ||
+                                          row.action === 'delete'
+                                        ? 'text-[#9b1c1c]'
+                                        : row.action === 'rotate'
+                                        ? 'text-[#c85a11]'
+                                        : 'text-slate-800'
+                                    }`}
+                                  >
+                                    {row.actionLabel}
+                                  </span>
+                                </td>
+                                <td className="px-2 py-[6px] font-mono font-bold text-[#0f172a]">
+                                  {row.tireSerial}
+                                </td>
+                                <td className="px-2 py-[6px] font-bold text-[#9b1c1c]">
+                                  {row.vehiclePlate}
+                                </td>
+                                <td className="px-2 py-[6px] text-slate-700">{row.position}</td>
+                                <td className="px-2 py-[6px] font-medium text-slate-800">
+                                  {row.techName}
+                                </td>
+                                <td className="px-2 py-[6px] text-slate-600">{row.driverName}</td>
+                                <td
+                                  className="px-2 py-[6px] text-slate-600 max-w-[200px] break-words"
+                                  title={row.notes}
+                                >
+                                  {row.notes}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td colSpan={7} className="px-2 py-[6px]">
+                              إجمالي عمليات الصيانة المعروضة
+                            </td>
+                            <td className="px-2 py-[6px] text-center">
+                              {maintenanceRows.length} عملية
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    <div className="mt-4 bg-[#c85a11] text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2 tabular-nums [break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="font-extrabold text-[12.5px]">
+                        المجموع العام لعمليات الصيانة : {maintenanceRows.length} عملية
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#fff7ed]">
+                        الفترة: {dateRange.label}
+                        {selectedMaintenanceVehicle
+                          ? ` · المركبة: ${selectedMaintenanceVehicle.plateNumber}`
+                          : ''}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ================= TAB 7: SCRAP LOG ================= */}
+                {activeTab === 'scrap' && (
+                  <div className="space-y-4">
+                    <section>
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>سجل العجلات المتلفة وخروجها من الخدمة</span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {scrapRows.length} عجلة
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              رقم العجلة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              الماركة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              المقاس
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              المصدر
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              القائم بالإتلاف
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              سبب الإتلاف
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2 py-[7px]">
+                              تاريخ الإتلاف
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {scrapRows.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                                لا توجد عجلات متلفة مطابقة لمعايير التصفية الحالية
+                              </td>
+                            </tr>
+                          ) : (
+                            scrapRows.map((row) => (
+                              <tr
+                                key={row.id}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2 py-[6px] font-mono font-bold text-[#0f172a]">
+                                  {row.serialNumber}
+                                </td>
+                                <td className="px-2 py-[6px] font-semibold text-[#1e293b]">
+                                  {row.brand}
+                                </td>
+                                <td className="px-2 py-[6px] text-slate-700">{row.size}</td>
+                                <td className="px-2 py-[6px] font-bold text-[#9b1c1c]">
+                                  {row.source}
+                                </td>
+                                <td className="px-2 py-[6px] text-slate-700">{row.techName}</td>
+                                <td
+                                  className="px-2 py-[6px] text-slate-600 max-w-[220px] break-words"
+                                  title={row.reason}
+                                >
+                                  {row.reason}
+                                </td>
+                                <td className="px-2 py-[6px] text-[10px] text-slate-600 whitespace-nowrap">
+                                  {row.scrapDate}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td colSpan={6} className="px-2 py-[6px]">
+                              إجمالي العجلات المتلفة المعروضة
+                            </td>
+                            <td className="px-2 py-[6px] text-center text-[#9b1c1c]">
+                              {scrapRows.length} عجلة
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    <div className="mt-4 bg-[#c85a11] text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2 tabular-nums [break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="font-extrabold text-[12.5px]">
+                        المجموع العام لسجل الإتلاف : {scrapRows.length} عجلة
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#fff7ed]">
+                        أسباب مميزة: {filteredScrapReasonSummary.length} · الفترة: {dateRange.label}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ================= TAB 8: TEAM (TECHS & DRIVERS) ================= */}
+                {activeTab === 'team' && (
+                  <div className="space-y-4">
+                    {/* Section 1: Technicians */}
+                    <section>
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>إنتاجية الفنيين خلال الفترة</span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {techRows.length} فني
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              الفني
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              تركيب
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              فك
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              تدوير
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              إضافة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              إتلاف
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              الإجمالي
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              آخر نشاط
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {techRows.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                                لا يوجد نشاط فني مسجل خلال الفترة المحددة
+                              </td>
+                            </tr>
+                          ) : (
+                            techRows.map((row) => (
+                              <tr
+                                key={row.techName}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2.5 py-[6px] font-bold text-[#0f172a]">
+                                  {row.techName}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-semibold text-emerald-700">
+                                  {row.install}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center text-slate-700">
+                                  {row.remove}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-semibold text-[#c85a11]">
+                                  {row.rotate}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center text-slate-700">
+                                  {row.add}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-semibold text-[#9b1c1c]">
+                                  {row.scrap}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-extrabold text-[#0f172a]">
+                                  {row.total}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-[10px] text-slate-500 whitespace-nowrap">
+                                  {row.lastActivityFormatted}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td className="px-2.5 py-[6px]">
+                              مجموع عمليات الفنيين ({techRows.length})
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center text-emerald-800">
+                              {techTotals.install}
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">{techTotals.remove}</td>
+                            <td className="px-2.5 py-[6px] text-center text-[#9a3412]">
+                              {techTotals.rotate}
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">{techTotals.add}</td>
+                            <td className="px-2.5 py-[6px] text-center text-[#9b1c1c]">
+                              {techTotals.scrap}
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">{techTotals.total}</td>
+                            <td className="px-2.5 py-[6px]" />
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    {/* Section 2: Drivers */}
+                    <section>
+                      <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] text-[#7f1d1d] font-extrabold text-[12.5px] px-3 py-1.5 mb-1.5 flex items-center justify-between [break-after:avoid] [page-break-after:avoid]">
+                        <span>قائمة السائقين والمركبات المعينة</span>
+                        <span className="text-[10.5px] font-bold tabular-nums">
+                          {driverRows.length} سائق
+                        </span>
+                      </div>
+                      <table className="w-full border-collapse text-right tabular-nums">
+                        <thead>
+                          <tr>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              اسم السائق
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              الهاتف
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              رقم الرخصة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px]">
+                              المركبات المعينة
+                            </th>
+                            <th className="bg-[#c85a11] text-white font-bold text-[11px] px-2.5 py-[7px] text-center">
+                              العجلات بعهدته
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {driverRows.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                                لا يوجد سائقون مسجلون حالياً
+                              </td>
+                            </tr>
+                          ) : (
+                            driverRows.map((row) => (
+                              <tr
+                                key={row.id}
+                                className="even:bg-[#fffbf7] hover:bg-[#fff7ed] border-b border-[#f1f5f9]"
+                              >
+                                <td className="px-2.5 py-[6px] font-bold text-[#0f172a]">
+                                  {row.name}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-slate-600" dir="ltr">
+                                  {row.phone}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-slate-600">
+                                  {row.licenseNumber}
+                                </td>
+                                <td className="px-2.5 py-[6px] font-semibold text-[#9b1c1c]">
+                                  {row.vehiclePlates}
+                                </td>
+                                <td className="px-2.5 py-[6px] text-center font-extrabold text-[#0f172a]">
+                                  {row.mountedTiresCount}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-[#dfdfdf] font-extrabold text-[#0f172a]">
+                            <td colSpan={3} className="px-2.5 py-[6px]">
+                              إجمالي السائقين ({driverRows.length} سائق)
+                            </td>
+                            <td className="px-2.5 py-[6px]">
+                              {driverTotals.vehiclesCount} مركبة معينة
+                            </td>
+                            <td className="px-2.5 py-[6px] text-center">
+                              {driverTotals.mountedTiresCount} عجلة
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </section>
+
+                    <div className="mt-4 bg-[#c85a11] text-white px-3 py-2 flex items-center justify-between flex-wrap gap-2 tabular-nums [break-inside:avoid] [page-break-inside:avoid]">
+                      <div className="font-extrabold text-[12.5px]">
+                        المجموع العام للفريق : {techRows.length} فني · {driverRows.length} سائق
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#fff7ed]">
+                        إجمالي عمليات الفنيين: {techTotals.total} · العجلات بعهدة السائقين:{' '}
+                        {driverTotals.mountedTiresCount}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Official Document Footer */}
+                <div className="mt-4 pt-2 border-t border-[#e2e8f0] flex items-center justify-between gap-4 text-[9.5px] text-[#64748b] tabular-nums">
+                  <span>{workspaceName} — نظام إدارة ورشة إطارات الشاحنات</span>
+                  <span>
+                    أُعد بواسطة: {currentUserName} · {editionStr}
+                  </span>
+                </div>
+              </article>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Quick Download Shelf for All Reports */}
       {activeTab !== 'invoices' && (
-      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden print:hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">تنزيل سريع للتقارير والملخصات</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              تُطبق الفلاتر والفترة الزمنية المختارة ({dateRange.label}) تلقائياً عند التنزيل
-            </p>
-          </div>
-        </div>
-
-        <div className="divide-y divide-slate-100">
-          {REPORT_TABS.map((tab) => (
-            <div
-              key={tab.id}
-              className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors"
-            >
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900">
-                  {tab.id === 'maintenance' && selectedMaintenanceVehicle
-                    ? `سجل صيانة المركبة (${selectedMaintenanceVehicle.plateNumber})`
-                    : tab.label}
-                </p>
-                <p className="text-xs text-slate-500 truncate">{tab.description}</p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {tab.id === 'invoices' ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleTabSelect('invoices');
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#9b1c1c] bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Receipt className="w-3.5 h-3.5" />
-                    <span>فتح تقرير الفواتير</span>
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadCsv(tab.id)}
-                      disabled={loading}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5" />
-                      <span>Excel / CSV</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadHtml(tab.id)}
-                      disabled={loading}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span>ملخص للطباعة</span>
-                    </button>
-                  </>
-                )}
-              </div>
+        <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden print:hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">تنزيل سريع للتقارير والملخصات</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                تُطبق الفلاتر والفترة الزمنية المختارة ({dateRange.label}) تلقائياً عند التنزيل
+              </p>
             </div>
-          ))}
-        </div>
-      </section>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {REPORT_TABS.map((tab) => (
+              <div
+                key={tab.id}
+                className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#fffbf7] transition-colors"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900">
+                    {tab.id === 'maintenance' && selectedMaintenanceVehicle
+                      ? `سجل صيانة المركبة (${selectedMaintenanceVehicle.plateNumber})`
+                      : tab.label}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate">{tab.description}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {tab.id === 'invoices' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleTabSelect('invoices');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#9b1c1c] hover:bg-[#7f1d1d] rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Receipt className="w-3.5 h-3.5" />
+                      <span>فتح تقرير الفواتير</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadHtml(tab.id)}
+                        disabled={loading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#c85a11] hover:bg-[#a94a0d] rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>ملف طباعة (HTML)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadCsv(tab.id)}
+                        disabled={loading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#7f1d1d] bg-[#fff7ed] hover:bg-[#f9cfa6]/70 border border-[#f7c593] rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                        <span>Excel / CSV</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

@@ -182,6 +182,7 @@ app.post('/api/setup/initialize', async (req, res) => {
         name: createdUser.name,
         email: createdUser.email,
         role: createdUser.role,
+        allowedSystems: createdUser.allowedSystems || 'both',
         createdAt: createdUser.createdAt instanceof Date ? createdUser.createdAt.toISOString() : createdUser.createdAt,
       },
     });
@@ -214,6 +215,7 @@ app.post('/api/auth/login', async (req, res) => {
       name: userRow.name,
       email: userRow.email,
       role: userRow.role,
+      allowedSystems: userRow.allowedSystems || 'both',
       createdAt: userRow.createdAt instanceof Date ? userRow.createdAt.toISOString() : userRow.createdAt,
     };
 
@@ -259,9 +261,14 @@ app.post('/api/auth/signup', requireAuth, async (req: AuthRequest, res) => {
     }
 
     const ALLOWED_ROLES = new Set(['admin', 'tech', 'maintenance_manager']);
+    const ALLOWED_SYSTEMS = new Set(['both', 'tires', 'maintenance']);
     const requestedRole = String(options?.data?.role || 'tech');
     if (!ALLOWED_ROLES.has(requestedRole)) {
       return res.status(400).json({ error: 'الصلاحية المحددة غير صالحة' });
+    }
+    const requestedSystems = String(options?.data?.allowedSystems || 'both');
+    if (!ALLOWED_SYSTEMS.has(requestedSystems)) {
+      return res.status(400).json({ error: 'الأنظمة المسموح بها غير صالحة' });
     }
 
     const existing = await getUserByEmail(normalizedEmail);
@@ -283,11 +290,13 @@ app.post('/api/auth/signup', requireAuth, async (req: AuthRequest, res) => {
         email: normalizedEmail,
         name: String(metaName),
         role: String(metaRole),
+        allowedSystems: requestedSystems,
         passwordHash,
       })
       .returning();
 
     dbEventEmitter.emit('db_changes', { table: 'profiles', event: 'INSERT' });
+    dbEventEmitter.emit('db_changes', { table: 'users', event: 'INSERT' });
 
     const created = inserted[0];
     return res.json({
@@ -314,9 +323,11 @@ app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
     return res.json({
       profile: {
         uid: req.dbUser.uid,
+        username: req.dbUser.username,
         name: req.dbUser.name,
         email: req.dbUser.email,
         role: req.dbUser.role,
+        allowedSystems: req.dbUser.allowedSystems || 'both',
         createdAt: req.dbUser.createdAt instanceof Date ? req.dbUser.createdAt.toISOString() : req.dbUser.createdAt,
       },
     });
@@ -359,6 +370,8 @@ app.post('/api/auth/update', requireAuth, async (req: AuthRequest, res) => {
 // ADMIN BACKUP & RESTORE ROUTES
 // ==========================================
 app.get('/api/admin/backup/summary', requireAuth, async (req: AuthRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
   try {
     if (req.dbUser?.role !== 'admin') {
       return res.status(403).json({ error: 'صلاحيات المدير مطلوبة للوصول إلى النسخ الاحتياطي' });
@@ -372,6 +385,8 @@ app.get('/api/admin/backup/summary', requireAuth, async (req: AuthRequest, res) 
 });
 
 app.get('/api/admin/backup/export', requireAuth, async (req: AuthRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
   try {
     if (req.dbUser?.role !== 'admin') {
       return res.status(403).json({ error: 'صلاحيات المدير مطلوبة لتنزيل نسخة احتياطية' });
@@ -390,7 +405,7 @@ app.get('/api/admin/backup/export', requireAuth, async (req: AuthRequest, res) =
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.send(JSON.stringify(payload, null, 2));
   } catch (error: any) {
     console.error('Backup export error:', error);
@@ -399,6 +414,8 @@ app.get('/api/admin/backup/export', requireAuth, async (req: AuthRequest, res) =
 });
 
 app.post('/api/admin/backup/snapshot', requireAuth, async (req: AuthRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
   try {
     if (req.dbUser?.role !== 'admin') {
       return res.status(403).json({ error: 'صلاحيات المدير مطلوبة لإنشاء نسخة محفوظة على الخادم' });
@@ -418,6 +435,8 @@ app.post('/api/admin/backup/snapshot', requireAuth, async (req: AuthRequest, res
 });
 
 app.get('/api/admin/backup/snapshots/:filename', requireAuth, async (req: AuthRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
   try {
     if (req.dbUser?.role !== 'admin') {
       return res.status(403).json({ error: 'صلاحيات المدير مطلوبة لتنزيل النسخة المحفوظة' });
@@ -430,7 +449,6 @@ app.get('/api/admin/backup/snapshots/:filename', requireAuth, async (req: AuthRe
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${path.basename(filePath)}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'no-store');
     return res.sendFile(filePath);
   } catch (error: any) {
     console.error('Download snapshot error:', error);
@@ -439,6 +457,8 @@ app.get('/api/admin/backup/snapshots/:filename', requireAuth, async (req: AuthRe
 });
 
 app.delete('/api/admin/backup/snapshots/:filename', requireAuth, async (req: AuthRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
   try {
     if (req.dbUser?.role !== 'admin') {
       return res.status(403).json({ error: 'صلاحيات المدير مطلوبة لحذف النسخة المحفوظة' });
@@ -457,6 +477,8 @@ app.delete('/api/admin/backup/snapshots/:filename', requireAuth, async (req: Aut
 });
 
 app.post('/api/admin/backup/restore', requireAuth, async (req: AuthRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
   try {
     if (req.dbUser?.role !== 'admin') {
       return res.status(403).json({ error: 'صلاحيات المدير مطلوبة لاسترداد النسخة الاحتياطية' });
@@ -479,26 +501,67 @@ app.post('/api/admin/backup/restore', requireAuth, async (req: AuthRequest, res)
     }
 
     const restoredBy = req.dbUser.name || req.dbUser.email || 'مدير النظام';
-    const result = await restoreFromBackupPayload(payloadToRestore, restoredBy);
+    const result = await restoreFromBackupPayload(payloadToRestore, restoredBy, {
+      currentAdminUid: req.dbUser.uid,
+    });
 
-    // Notify all open clients to refresh live data
-    for (const table of [
+    // Notify all open clients to refresh live data (including users & profiles when restored)
+    const tablesToNotify = [
       'drivers',
       'vehicles',
       'tires',
       'receiving_vouchers',
       'receiving_voucher_items',
       'logs',
-    ]) {
+    ];
+    if (result.usersRestored) {
+      tablesToNotify.push('users', 'profiles');
+    }
+    for (const table of tablesToNotify) {
       dbEventEmitter.emit('db_changes', { table, event: 'RESTORE' });
+    }
+
+    // Issue a refreshed session token & profile for the acting admin so their session stays seamless
+    let updatedSession: any = null;
+    let updatedProfile: any = null;
+    if (result.usersRestored && result.activeAdminUser) {
+      const refreshedToken = signAuthToken({
+        id: result.activeAdminUser.uid,
+        email: result.activeAdminUser.email,
+      });
+      updatedSession = {
+        access_token: refreshedToken,
+        token_type: 'bearer',
+        user: {
+          id: result.activeAdminUser.uid,
+          email: result.activeAdminUser.email,
+          username: result.activeAdminUser.username,
+          user_metadata: {
+            name: result.activeAdminUser.name,
+            role: result.activeAdminUser.role,
+          },
+        },
+      };
+      updatedProfile = {
+        uid: result.activeAdminUser.uid,
+        username: result.activeAdminUser.username,
+        name: result.activeAdminUser.name,
+        email: result.activeAdminUser.email,
+        role: result.activeAdminUser.role,
+        allowedSystems: result.activeAdminUser.allowedSystems,
+        createdAt: result.activeAdminUser.createdAt,
+      };
     }
 
     const summary = await getLiveBackupSummary();
     return res.json({
       data: {
         restoredCounts: result.counts,
+        usersRestored: result.usersRestored,
+        preservedCurrentAdmin: result.preservedCurrentAdmin,
         safetySnapshot: result.safetySnapshot,
         summary,
+        ...(updatedSession ? { session: updatedSession, profile: updatedProfile } : {}),
       },
       error: null,
     });

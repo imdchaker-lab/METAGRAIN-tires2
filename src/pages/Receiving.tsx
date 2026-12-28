@@ -710,8 +710,13 @@ export default function Receiving() {
             condition: getTireConditionMeta(item.condition).label,
             currentStatus: getLiveTireStatusText(item.currentStatus).label,
           })),
+          subtotalLabel: 'إجمالي العجلات المستلمة في الوصل',
+          subtotalValue: `${items.length} عجلة`,
         },
       ],
+      grandTotalLabel: 'المجموع العام للشحنة',
+      grandTotalValue: `${voucher.totalTires} عجلة`,
+      grandTotalDetail: `بالمخزن: ${inStock} · مركبة: ${mounted} · متلفة: ${scrapped}`,
     };
   };
 
@@ -1903,7 +1908,7 @@ export default function Receiving() {
                   <span aria-hidden="true" className="text-slate-400">
                     /
                   </span>
-                  <span className="font-mono text-indigo-700">
+                  <span className="font-mono text-[#9b1c1c]">
                     {selectedVoucher.voucherNumber}
                   </span>
                 </div>
@@ -1914,14 +1919,14 @@ export default function Receiving() {
                       onClick={() => openEditModal(selectedVoucher)}
                       className="px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-xs font-bold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
-                      <Pencil className="w-3.5 h-3.5 text-indigo-600" />
+                      <Pencil className="w-3.5 h-3.5 text-[#9b1c1c]" />
                       <span>تعديل الفاتورة</span>
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                    className="px-3.5 py-2 bg-[#9b1c1c] hover:bg-[#7f1d1d] text-white text-xs font-bold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>طباعة الوصل</span>
@@ -1929,10 +1934,10 @@ export default function Receiving() {
                   <button
                     type="button"
                     onClick={() => handleDownloadVoucherHtml(selectedVoucher)}
-                    className="px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                    className="px-3.5 py-2 bg-[#c85a11] hover:bg-[#a94a0d] text-white text-xs font-bold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>تنزيل HTML</span>
+                    <span>ملف طباعة (HTML)</span>
                   </button>
                   <button
                     type="button"
@@ -1954,185 +1959,235 @@ export default function Receiving() {
               </div>
 
               {/* Printable Voucher Sheet */}
-              <div className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 print:overflow-visible print:p-0">
-                {/* Official Receipt Header */}
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-5">
-                  <div>
-                    <p className="text-xs font-bold text-indigo-600">
-                      {storeName || 'ورشة إطارات الشاحنات'}
-                    </p>
-                    <h2 className="text-xl font-bold text-slate-900 mt-1">
-                      وصل استلام شحنة عجلات
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-1">
-                      تاريخ الاستلام:{' '}
-                      <span className="tabular-nums font-medium text-slate-700">
-                        {format(new Date(selectedVoucher.receivedDate), 'PPP - HH:mm', {
-                          locale: ar,
-                        })}
-                      </span>
-                    </p>
-                  </div>
-                  <div className="sm:text-left">
-                    <p className="text-xs text-slate-500">رقم الوصل</p>
-                    <p className="text-lg font-mono font-bold text-slate-900">
-                      {selectedVoucher.voucherNumber}
-                    </p>
-                    <p className="text-xs text-slate-500 mt-1">
-                      إجمالي الشحنة:{' '}
-                      <strong className="text-slate-900 tabular-nums">
-                        {selectedVoucher.totalTires} عجلة
-                      </strong>
-                    </p>
-                  </div>
-                </div>
-
-                {/* Metadata Grid */}
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-x-6 gap-y-4 text-sm border-b border-slate-200 pb-5">
-                  <div>
-                    <p className="text-xs text-slate-500">المورد / الجهة المجهزة</p>
-                    <p className="font-semibold text-slate-900 mt-0.5">
-                      {selectedVoucher.supplierName}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-slate-500">رقم الفاتورة / الإرسال</p>
-                    <p className="font-mono text-slate-800 mt-0.5">
-                      {selectedVoucher.invoiceNumber || '—'}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-slate-500">المستلم (أمين المخزن / الفني)</p>
-                    <p className="font-semibold text-slate-900 mt-0.5">
-                      {selectedVoucher.receivedByName}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-slate-500">المسلم / سائق التوصيل</p>
-                    <p className="text-slate-800 mt-0.5">{selectedVoucher.deliveredBy || '—'}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-slate-500">هاتف المورد</p>
-                    <p className="text-slate-800 tabular-nums mt-0.5">
-                      {selectedVoucher.supplierPhone || '—'}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-slate-500">ملاحظات</p>
-                    <p className="text-slate-800 mt-0.5">{selectedVoucher.notes || '—'}</p>
-                  </div>
-                </div>
-
-                {/* Attached Voucher Receipt Photo (Loaded on demand via button) */}
-                {selectedVoucher.receiptImageUrl && (
-                  <div className="border border-slate-200 rounded-xl bg-slate-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3 print:hidden">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                        <ImageIcon className="w-4 h-4" />
+              <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-100/70 print:bg-white print:overflow-visible print:p-0">
+                {(() => {
+                  const voucherItems = selectedVoucher.items || [];
+                  const inStockCount = voucherItems.filter((i) => i.currentStatus === 'stock').length;
+                  const mountedCount = voucherItems.filter((i) => i.currentStatus === 'mounted').length;
+                  const scrappedCount = voucherItems.filter((i) => i.currentStatus === 'scrap').length;
+                  return (
+                    <article
+                      dir="rtl"
+                      lang="ar"
+                      className="invoice-report-sheet bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden print:border-0 print:shadow-none print:rounded-none [print-color-adjust:exact] [-webkit-print-color-adjust:exact]"
+                    >
+                      {/* Top Peach Strip */}
+                      <div className="bg-[#f7c593] px-5 py-2.5 flex items-center justify-between gap-4 border-b border-[#e5a86d]">
+                        <span className="font-extrabold text-sm md:text-base tracking-wide text-[#8b1e1e]">
+                          {storeName || 'ورشة إطارات الشاحنات'}
+                        </span>
+                        <span className="text-xs font-bold text-[#7c2d12] tabular-nums">
+                          تاريخ الاستلام : {format(new Date(selectedVoucher.receivedDate), 'dd/MM/yyyy')}
+                        </span>
                       </div>
-                      <div>
-                        <p className="text-xs font-bold text-slate-900">صورة الوصل / الفاتورة المرفقة</p>
-                        <p className="text-[11px] text-slate-500">
-                          اضغط على الزر لعرض صورة الوصل بالحجم الكامل
+
+                      {/* Dark Maroon Title Banner */}
+                      <div className="bg-[#9b1c1c] text-white px-5 py-3 text-center">
+                        <h2 className="text-base md:text-lg font-extrabold tracking-tight">
+                          وصل استلام شحنة عجلات — {selectedVoucher.voucherNumber}
+                        </h2>
+                        <p className="text-[11px] text-[#fde8e8] mt-1 tabular-nums">
+                          المورد: {selectedVoucher.supplierName}
+                          {selectedVoucher.invoiceNumber ? ` · رقم الفاتورة: ${selectedVoucher.invoiceNumber}` : ''}
+                          {` · إجمالي الشحنة: ${selectedVoucher.totalTires} عجلة`}
                         </p>
                       </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLightboxImage({
-                          url: selectedVoucher.receiptImageUrl!,
-                          title: `صورة وصل الاستلام #${selectedVoucher.voucherNumber}`,
-                          subtitle: `المورد: ${selectedVoucher.supplierName}`,
-                        })
-                      }
-                      className="px-3.5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>عرض الصورة</span>
-                    </button>
-                  </div>
-                )}
 
-                {/* Shipment Tires Table */}
-                <div>
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      قائمة العجلات المستلمة والمضافة إلى المخزن
-                    </h3>
-                    <span className="text-xs text-slate-500 tabular-nums">
-                      {(selectedVoucher.items || []).length} عجلة
-                    </span>
-                  </div>
-                  <div className="border border-slate-200 rounded-xl overflow-hidden">
-                    <table className="w-full text-right border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                          <th className="py-2.5 px-3 w-10 text-center">#</th>
-                          <th className="py-2.5 px-3">الرقم التسلسلي</th>
-                          <th className="py-2.5 px-3">الماركة</th>
-                          <th className="py-2.5 px-3">المقاس</th>
-                          <th className="py-2.5 px-3">الحالة عند الاستلام</th>
-                          <th className="py-2.5 px-3">الوضع الحالي</th>
-                          <th className="py-2.5 px-3 text-left print:hidden">السجل</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {(selectedVoucher.items || []).map((item, idx) => {
-                          const liveStatus = getLiveTireStatusText(item.currentStatus);
-                          return (
-                            <tr key={item.id} className="hover:bg-slate-50/70">
-                              <td className="py-2.5 px-3 text-center text-slate-400 tabular-nums">
-                                {idx + 1}
-                              </td>
-                              <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
-                                {item.serialNumber}
-                              </td>
-                              <td className="py-2.5 px-3 font-medium text-slate-800">
-                                {item.brand}
-                              </td>
-                              <td className="py-2.5 px-3 font-mono text-slate-700">{item.size}</td>
-                              <td className="py-2.5 px-3 text-slate-700">
-                                {getTireConditionMeta(item.condition).label}
-                              </td>
-                              <td className={`py-2.5 px-3 ${liveStatus.className}`}>
-                                {liveStatus.label}
-                              </td>
-                              <td className="py-2.5 px-3 text-left print:hidden">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedVoucher(null);
-                                    navigate(`/tire/${item.tireId}`);
-                                  }}
-                                  className="text-indigo-600 hover:text-indigo-800 font-semibold hover:underline"
-                                >
-                                  تتبع العجلة
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                      <div className="p-4 md:p-5 space-y-5 print:p-3">
+                        {/* Section 1: Shipment Metadata */}
+                        <div>
+                          <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] px-3.5 py-2 flex items-center justify-between gap-3 mb-3">
+                            <h3 className="text-xs md:text-sm font-extrabold text-[#7f1d1d]">
+                              بيانات الشحنة والمورد
+                            </h3>
+                            <span className="text-[11px] font-bold text-[#7f1d1d] tabular-nums">
+                              {format(new Date(selectedVoucher.receivedDate), 'yyyy/MM/dd HH:mm')}
+                            </span>
+                          </div>
 
-                {/* Print Signatures Footer */}
-                <div className="grid grid-cols-2 gap-8 pt-8 mt-4 border-t border-slate-200 text-xs text-slate-600">
-                  <div>
-                    <p className="font-semibold text-slate-800">توقيع المسلم / المورد</p>
-                    <p className="mt-1 text-slate-500">
-                      {selectedVoucher.deliveredBy || selectedVoucher.supplierName}
-                    </p>
-                    <div className="mt-8 border-b border-dashed border-slate-300 w-48" />
-                  </div>
-                  <div>
-                    <p className="font-semibold text-slate-800">توقيع المستلم (أمين المخزن)</p>
-                    <p className="mt-1 text-slate-500">{selectedVoucher.receivedByName}</p>
-                    <div className="mt-8 border-b border-dashed border-slate-300 w-48" />
-                  </div>
-                </div>
+                          <div className="grid grid-cols-2 md:grid-cols-3 gap-x-6 gap-y-3.5 text-xs bg-[#fff7ed] border border-[#f7c593] rounded-lg p-4">
+                            <div>
+                              <p className="text-[11px] font-semibold text-[#7c2d12]">المورد / الجهة المجهزة</p>
+                              <p className="font-bold text-slate-900 mt-0.5 text-sm">
+                                {selectedVoucher.supplierName}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] font-semibold text-[#7c2d12]">رقم الفاتورة / الإرسال</p>
+                              <p className="font-mono font-bold text-slate-800 mt-0.5 text-sm">
+                                {selectedVoucher.invoiceNumber || '—'}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] font-semibold text-[#7c2d12]">المستلم (أمين المخزن / الفني)</p>
+                              <p className="font-bold text-slate-900 mt-0.5 text-sm">
+                                {selectedVoucher.receivedByName}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] font-semibold text-[#7c2d12]">المسلم / سائق التوصيل</p>
+                              <p className="font-semibold text-slate-800 mt-0.5">
+                                {selectedVoucher.deliveredBy || '—'}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] font-semibold text-[#7c2d12]">هاتف المورد</p>
+                              <p className="font-semibold text-slate-800 tabular-nums mt-0.5">
+                                {selectedVoucher.supplierPhone || '—'}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] font-semibold text-[#7c2d12]">ملاحظات</p>
+                              <p className="font-semibold text-slate-800 mt-0.5">
+                                {selectedVoucher.notes || '—'}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Attached Voucher Receipt Photo (Screen Only) */}
+                        {selectedVoucher.receiptImageUrl && (
+                          <div className="border border-[#f7c593] rounded-xl bg-[#fff7ed]/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3 print:hidden">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-9 h-9 rounded-lg bg-[#f9cfa6] text-[#9b1c1c] flex items-center justify-center shrink-0">
+                                <ImageIcon className="w-4 h-4" />
+                              </div>
+                              <div>
+                                <p className="text-xs font-bold text-[#7f1d1d]">صورة الوصل / الفاتورة المرفقة</p>
+                                <p className="text-[11px] text-[#7c2d12]/80">
+                                  اضغط على الزر لعرض صورة الوصل بالحجم الكامل
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightboxImage({
+                                  url: selectedVoucher.receiptImageUrl!,
+                                  title: `صورة وصل الاستلام #${selectedVoucher.voucherNumber}`,
+                                  subtitle: `المورد: ${selectedVoucher.supplierName}`,
+                                })
+                              }
+                              className="px-3.5 py-2 text-xs font-bold text-white bg-[#9b1c1c] hover:bg-[#7f1d1d] rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>عرض الصورة</span>
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Section 2: Shipment Tires Table */}
+                        <div>
+                          <div className="bg-[#f9cfa6] border-[1.5px] border-[#9b1c1c] px-3.5 py-2 flex items-center justify-between gap-3 mb-2">
+                            <h3 className="text-xs md:text-sm font-extrabold text-[#7f1d1d]">
+                              قائمة العجلات المستلمة والمضافة إلى المخزن
+                            </h3>
+                            <span className="text-[11px] font-bold text-[#7f1d1d] tabular-nums">
+                              {voucherItems.length} عجلة
+                            </span>
+                          </div>
+                          <div className="overflow-x-auto border border-[#e2e8f0]">
+                            <table className="w-full text-right border-collapse text-xs">
+                              <thead>
+                                <tr className="bg-[#c85a11] text-white font-bold">
+                                  <th className="py-2.5 px-3 w-10 text-center">#</th>
+                                  <th className="py-2.5 px-3">الرقم التسلسلي</th>
+                                  <th className="py-2.5 px-3">الماركة</th>
+                                  <th className="py-2.5 px-3">المقاس</th>
+                                  <th className="py-2.5 px-3">الحالة عند الاستلام</th>
+                                  <th className="py-2.5 px-3">الوضع الحالي</th>
+                                  <th className="py-2.5 px-3 text-left print:hidden">السجل</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200">
+                                {voucherItems.map((item, idx) => {
+                                  const liveStatus = getLiveTireStatusText(item.currentStatus);
+                                  return (
+                                    <tr key={item.id} className="even:bg-[#fffbf7] hover:bg-[#fff7ed]">
+                                      <td className="py-2 px-3 text-center text-slate-500 tabular-nums">
+                                        {idx + 1}
+                                      </td>
+                                      <td className="py-2 px-3 font-mono font-bold text-slate-900">
+                                        {item.serialNumber}
+                                      </td>
+                                      <td className="py-2 px-3 font-semibold text-slate-800">
+                                        {item.brand}
+                                      </td>
+                                      <td className="py-2 px-3 font-mono text-slate-700">{item.size}</td>
+                                      <td className="py-2 px-3 text-slate-700">
+                                        {getTireConditionMeta(item.condition).label}
+                                      </td>
+                                      <td className={`py-2 px-3 ${liveStatus.className}`}>
+                                        {liveStatus.label}
+                                      </td>
+                                      <td className="py-2 px-3 text-left print:hidden">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedVoucher(null);
+                                            navigate(`/tire/${item.tireId}`);
+                                          }}
+                                          className="text-[#9b1c1c] hover:text-[#7f1d1d] font-bold hover:underline"
+                                        >
+                                          تتبع العجلة
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                              <tfoot>
+                                <tr className="bg-[#dfdfdf] font-extrabold text-slate-900 border-t border-slate-300">
+                                  <td colSpan={4} className="py-2 px-3 text-right">
+                                    إجمالي العجلات المستلمة في الوصل
+                                  </td>
+                                  <td colSpan={2} className="py-2 px-3 text-left tabular-nums">
+                                    {voucherItems.length} عجلة
+                                  </td>
+                                  <td className="py-2 px-3 print:hidden" />
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
+                        </div>
+
+                        {/* Grand Total Bar */}
+                        <div className="bg-[#c85a11] text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs md:text-sm font-extrabold">
+                          <span>المجموع العام للشحنة : {selectedVoucher.totalTires} عجلة</span>
+                          <span className="text-[#fff7ed] text-[11px] md:text-xs font-bold tabular-nums">
+                            بالمخزن: {inStockCount} · مركبة: {mountedCount} · متلفة: {scrappedCount}
+                          </span>
+                        </div>
+
+                        {/* Print Signatures Block */}
+                        <div className="grid grid-cols-2 gap-8 pt-6 mt-2 border-t border-[#e2e8f0] text-xs text-slate-600 break-inside-avoid">
+                          <div>
+                            <p className="font-bold text-[#7f1d1d]">توقيع المسلم / المورد</p>
+                            <p className="mt-1 text-slate-500">
+                              {selectedVoucher.deliveredBy || selectedVoucher.supplierName}
+                            </p>
+                            <div className="mt-8 border-b border-dashed border-slate-400 w-48" />
+                          </div>
+                          <div>
+                            <p className="font-bold text-[#7f1d1d]">توقيع المستلم (أمين المخزن)</p>
+                            <p className="mt-1 text-slate-500">{selectedVoucher.receivedByName}</p>
+                            <div className="mt-8 border-b border-dashed border-slate-400 w-48" />
+                          </div>
+                        </div>
+
+                        {/* Official Document Footer */}
+                        <div className="pt-3 border-t border-[#e2e8f0] flex items-center justify-between text-[11px] text-slate-500">
+                          <span>
+                            {storeName || 'ورشة إطارات الشاحنات'} — نظام إدارة ورشة إطارات الشاحنات
+                          </span>
+                          <span className="tabular-nums">
+                            المستلم: {selectedVoucher.receivedByName} · {format(new Date(), 'dd/MM/yyyy')}
+                          </span>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })()}
               </div>
             </motion.div>
           </div>

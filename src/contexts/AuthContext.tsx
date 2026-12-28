@@ -24,6 +24,7 @@ interface AuthContextType {
   isMaintenanceManager: boolean;
   signOutUser: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  applyRestoredSession: (session: any, nextProfile?: UserProfile | null) => void;
   completeSetup: (payload: {
     session: any;
     profile: UserProfile;
@@ -163,6 +164,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await loadSessionProfile();
   };
 
+  const applyRestoredSession = (session: any, nextProfile?: UserProfile | null) => {
+    if (session?.access_token) {
+      localStorage.setItem('auth_token', session.access_token);
+      localStorage.setItem('auth_session', JSON.stringify(session));
+    }
+    if (session?.user) {
+      setUser(session.user);
+    }
+    if (nextProfile) {
+      setProfile(nextProfile);
+    }
+  };
+
   const isAdmin = profile?.role === 'admin';
 
   const value: AuthContextType = {
@@ -180,6 +194,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isMaintenanceManager: profile?.role === 'maintenance_manager',
     signOutUser,
     refreshProfile,
+    applyRestoredSession,
     completeSetup,
   };
 

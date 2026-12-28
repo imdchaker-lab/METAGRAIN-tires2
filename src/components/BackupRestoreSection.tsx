@@ -18,8 +18,10 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { useAuth } from '../contexts/AuthContext';
 
 interface BackupCounts {
+  users: number;
   drivers: number;
   vehicles: number;
   tires: number;
@@ -35,6 +37,7 @@ interface SnapshotMetadata {
   sizeBytes: number;
   exportedBy: string;
   isPreRestore: boolean;
+  hasUsers: boolean;
   counts: BackupCounts;
 }
 
@@ -54,6 +57,7 @@ interface ParsedFileBackup {
   exportedAt: string;
   exportedBy: string;
   storeName: string | null;
+  hasUsers: boolean;
   counts: BackupCounts;
   rawPayload: any;
 }
@@ -70,6 +74,7 @@ function formatBytes(bytes: number): string {
 }
 
 export default function BackupRestoreSection() {
+  const { applyRestoredSession } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [summary, setSummary] = useState<BackupSummaryData | null>(null);
@@ -295,7 +300,9 @@ export default function BackupRestoreSection() {
         throw new Error('الملف المختار ليس ملف نسخة احتياطية صالحاً صادراً من هذا النظام');
       }
 
+      const hasUsers = Array.isArray(parsed.data.users);
       const counts: BackupCounts = {
+        users: hasUsers ? parsed.data.users.length : 0,
         drivers: Array.isArray(parsed.data.drivers) ? parsed.data.drivers.length : 0,
         vehicles: Array.isArray(parsed.data.vehicles) ? parsed.data.vehicles.length : 0,
         tires: Array.isArray(parsed.data.tires) ? parsed.data.tires.length : 0,
@@ -315,6 +322,7 @@ export default function BackupRestoreSection() {
         exportedAt: parsed.exportedAt || new Date().toISOString(),
         exportedBy: parsed.exportedBy || 'غير محدد',
         storeName: parsed.store?.name || null,
+        hasUsers,
         counts,
         rawPayload: parsed,
       });
@@ -356,6 +364,10 @@ export default function BackupRestoreSection() {
         throw new Error(body?.error || 'فشل استرداد النسخة الاحتياطية');
       }
 
+      if (body.data?.session) {
+        applyRestoredSession(body.data.session, body.data.profile || null);
+      }
+
       if (body.data?.summary) {
         setSummary(body.data.summary);
       } else {
@@ -363,16 +375,31 @@ export default function BackupRestoreSection() {
       }
 
       const restored = body.data?.restoredCounts as BackupCounts | undefined;
+      const usersRestored = Boolean(body.data?.usersRestored);
+      const preservedCurrentAdmin = Boolean(body.data?.preservedCurrentAdmin);
       setRestoreTarget(null);
       setParsedFile(null);
       setConfirmChecked(false);
 
-      setFeedback({
-        type: 'success',
-        text: restored
-          ? `تم استرداد البيانات بنجاح (${restored.vehicles} مركبة، ${restored.tires} عجلة، ${restored.receivingVouchers} وصل استلام، ${restored.logs} سجل عمليات) مع حفظ نسخة أمان تلقائية للبيانات السابقة.`
-          : 'تم استرداد النسخة الاحتياطية بنجاح مع حفظ نسخة أمان تلقائية للبيانات السابقة.',
-      });
+      if (restored) {
+        const usersPart = usersRestored
+          ? `${restored.users} موظف، `
+          : '';
+        const usersNote = usersRestored
+          ? preservedCurrentAdmin
+            ? ' (تم الاحتفاظ بحساب المدير الحالي إلى جانب الموظفين المستوردين).'
+            : ' (تم تحديث الموظفين وصلاحياتهم وحماية جلسة المدير الحالي).'
+          : ' (نسخة قديمة بدون قسم الموظفين — بقيت الحسابات الحالية كما هي).';
+        setFeedback({
+          type: 'success',
+          text: `تم استرداد البيانات بنجاح (${usersPart}${restored.vehicles} مركبة، ${restored.tires} عجلة، ${restored.receivingVouchers} وصل استلام، ${restored.logs} سجل عمليات) مع حفظ نسخة أمان تلقائية للبيانات السابقة${usersNote}`,
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          text: 'تم استرداد النسخة الاحتياطية بنجاح مع حفظ نسخة أمان تلقائية للبيانات السابقة.',
+        });
+      }
     } catch (err: any) {
       setFeedback({
         type: 'error',
@@ -388,6 +415,11 @@ export default function BackupRestoreSection() {
     restoreTarget?.kind === 'file'
       ? restoreTarget.fileBackup.counts
       : restoreTarget?.snapshot.counts;
+
+  const targetHasUsers =
+    restoreTarget?.kind === 'file'
+      ? restoreTarget.fileBackup.hasUsers
+      : Boolean(restoreTarget?.snapshot.hasUsers);
 
   return (
     <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden" dir="rtl">
@@ -455,8 +487,9 @@ export default function BackupRestoreSection() {
           <p className="text-xs font-semibold text-slate-500 mb-2.5">
             البيانات الحالية المشمولة في النسخة الاحتياطية
           </p>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
             {[
+              { label: 'الموظفون والحسابات', value: summary?.counts.users },
               { label: 'المركبات', value: summary?.counts.vehicles },
               { label: 'السائقون', value: summary?.counts.drivers },
               { label: 'العجلات', value: summary?.counts.tires },
@@ -487,8 +520,9 @@ export default function BackupRestoreSection() {
                 <h3 className="text-sm font-bold text-slate-900">إنشاء نسخة احتياطية</h3>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
-                احفظ نسخة كاملة من المركبات، السائقين، المخزن والعجلات، وصولات الاستلام، وسجل الصيانة
-                في ملف واحد على جهازك أو مباشرة على الخادم.
+                احفظ نسخة كاملة من الموظفين وحساباتهم وصلاحياتهم، والمركبات، والسائقين، والمخزن
+                والعجلات، ووصولات الاستلام، وسجل الصيانة في ملف واحد على جهازك أو مباشرة على
+                الخادم.
               </p>
 
               <label className="flex items-center gap-2.5 pt-1 cursor-pointer select-none">
@@ -555,7 +589,8 @@ export default function BackupRestoreSection() {
               <p className="text-xs text-slate-600 leading-relaxed">
                 اختر ملف نسخة احتياطية بصيغة <span className="font-mono font-semibold">.json</span>{' '}
                 لمراجعة محتوياته قبل الاسترداد. يتم حفظ نسخة أمان تلقائية لبياناتك الحالية قبل
-                الاستبدال، وتبقى حسابات المستخدمين كما هي.
+                الاستبدال، ويتم استيراد الموظفين وحساباتهم وصلاحياتهم تلقائياً عند توفرهم في النسخة
+                مع حماية جلسة المدير الحالي.
               </p>
 
               <input
@@ -591,7 +626,13 @@ export default function BackupRestoreSection() {
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-[11px] bg-slate-50 rounded-lg p-2.5 tabular-nums">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 text-[11px] bg-slate-50 rounded-lg p-2.5 tabular-nums">
+                    <div>
+                      <span className="text-slate-500">الموظفون: </span>
+                      <strong className={parsedFile.hasUsers ? 'text-indigo-700' : 'text-amber-700'}>
+                        {parsedFile.hasUsers ? parsedFile.counts.users : 'غير مضمّن'}
+                      </strong>
+                    </div>
                     <div>
                       <span className="text-slate-500">المركبات: </span>
                       <strong className="text-slate-900">{parsedFile.counts.vehicles}</strong>
@@ -619,6 +660,13 @@ export default function BackupRestoreSection() {
                       <strong className="text-slate-900">{parsedFile.counts.uploads}</strong>
                     </div>
                   </div>
+
+                  {!parsedFile.hasUsers && (
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                      نسخة قديمة لا تحتوي على بيانات الموظفين — عند الاسترداد ستبقى حسابات الموظفين
+                      الحالية كما هي دون حذف أو تعديل.
+                    </p>
+                  )}
                 </div>
               ) : (
                 <button
@@ -709,7 +757,14 @@ export default function BackupRestoreSection() {
                           </span>
                         </td>
                         <td className="py-3 px-3.5 text-slate-600 tabular-nums">
-                          {snap.counts.vehicles} مركبة · {snap.counts.tires} عجلة ·{' '}
+                          {snap.hasUsers ? (
+                            <span className="font-semibold text-indigo-700">
+                              {snap.counts.users ?? 0} موظف
+                            </span>
+                          ) : (
+                            <span className="text-amber-700">بدون موظفين (نسخة قديمة)</span>
+                          )}{' '}
+                          · {snap.counts.vehicles} مركبة · {snap.counts.tires} عجلة ·{' '}
                           {snap.counts.receivingVouchers} وصل · {snap.counts.logs} سجل
                           {snap.counts.uploads > 0 ? ` · ${snap.counts.uploads} صورة` : ''}
                         </td>
@@ -813,18 +868,44 @@ export default function BackupRestoreSection() {
               <div className="p-6 space-y-4 text-sm">
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900 space-y-1.5 leading-relaxed">
                   <p className="font-bold">تنبيه مهم قبل الاسترداد:</p>
-                  <p>
-                    سيتم استبدال جميع بيانات المركبات والسائقين والعجلات ووصولات الاستلام وسجل
-                    العمليات الحالية بمحتويات النسخة المختارة.
-                  </p>
-                  <p className="text-amber-800">
-                    • سيقوم النظام تلقائياً بحفظ نسخة أمان من بياناتك الحالية على الخادم قبل البدء.
-                    <br />• ستبقى حسابات المستخدمين وصلاحيات تسجيل الدخول دون تغيير.
-                  </p>
+                  {targetHasUsers ? (
+                    <>
+                      <p>
+                        سيتم استبدال جميع بيانات الموظفين وحساباتهم وصلاحياتهم، والمركبات،
+                        والسائقين، والعجلات، ووصولات الاستلام، وسجل العمليات الحالية بمحتويات
+                        النسخة المختارة.
+                      </p>
+                      <p className="text-amber-800">
+                        • سيقوم النظام تلقائياً بحفظ نسخة أمان كاملة (تشمل الموظفين الحاليين) على
+                        الخادم قبل البدء.
+                        <br />• سيتم استيراد حسابات الموظفين وصلاحياتهم تلقائياً مع حماية حساب
+                        وجلسة المدير الحالي لمنع فقدان الدخول.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        سيتم استبدال جميع بيانات المركبات والسائقين والعجلات ووصولات الاستلام وسجل
+                        العمليات الحالية بمحتويات النسخة المختارة.
+                      </p>
+                      <p className="text-amber-800">
+                        • هذه نسخة قديمة لا تحتوي على بيانات الموظفين، لذا ستبقى حسابات الموظفين
+                        وصلاحيات تسجيل الدخول الحالية كما هي دون حذف أو تعديل.
+                        <br />• سيقوم النظام تلقائياً بحفظ نسخة أمان من بياناتك الحالية على الخادم
+                        قبل البدء.
+                      </p>
+                    </>
+                  )}
                 </div>
 
                 {targetCounts && (
-                  <div className="grid grid-cols-3 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs tabular-nums">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs tabular-nums">
+                    <div>
+                      <span className="text-slate-500">الموظفون: </span>
+                      <strong className={targetHasUsers ? 'text-indigo-700' : 'text-amber-700'}>
+                        {targetHasUsers ? targetCounts.users ?? 0 : 'غير مضمّن'}
+                      </strong>
+                    </div>
                     <div>
                       <span className="text-slate-500">المركبات: </span>
                       <strong className="text-slate-900">{targetCounts.vehicles}</strong>
